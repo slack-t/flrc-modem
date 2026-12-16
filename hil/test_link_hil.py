@@ -66,12 +66,14 @@ def test_bidirectional():
 
 
 def test_receiver_stall():
+    # Link counters survive reset_stats: compare against the value before the run.
+    abandoned0 = int(stats("local")["abandoned"])
     tx, rx = tput(["--rx", "--stall-at", "10", "--stall-for", "30"], ["--tx", "--size", "500"], 60)
     print("\nTX", tx, "\nRX", rx)
     assert int(rx["bad"]) == 0
     assert int(rx["gaps"]) == 0
     assert int(rx["rx_sdus"]) > 1000
-    assert int(stats("local")["abandoned"]) == 0
+    assert int(stats("local")["abandoned"]) == abandoned0
 
 
 def test_reset_peer_mid_transfer():
