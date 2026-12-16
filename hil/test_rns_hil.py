@@ -25,6 +25,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 VENV_BIN = ROOT / ".venv" / "bin"
 PI_BIN = "~/flrc-bench/.venv/bin"
 SIZE = 10 * 1024 * 1024
+ANNOUNCE_WAIT_S = 900
 
 
 def config_text(port, instance):
@@ -88,9 +89,9 @@ def keep_logs(tmp_path):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out = ROOT / "hil" / "results"
     shutil.copy(tmp_path / "rnsd.log", out / f"rns-fail-{stamp}-laptop.log")
-    subprocess.run(["scp", "-q", f"{PI}:flrc-modem/rnsd.log", str(out / f"rns-fail-{stamp}-pi.log")])
-    subprocess.run(["scp", "-q", f"{PI}:flrc-modem/rncp_rx.log",
-                    str(out / f"rns-fail-{stamp}-pi-rncp.log")])
+    for name, suffix in (("rnsd.log", "pi"), ("rncp_rx.log", "pi-rncp")):
+        # The Pi has no sftp-server, which scp needs: copy over plain ssh.
+        (out / f"rns-fail-{stamp}-{suffix}.log").write_text(ssh(f"cat ~/flrc-modem/{name}").stdout)
     print(f"rnsd logs kept as hil/results/rns-fail-{stamp}-*.log")
 
 
@@ -126,15 +127,19 @@ def rncp_transfer(tmp_path, size):
                         f"-s ~/flrc-modem/rx -O > ~/flrc-modem/rncp_rx.log 2>&1"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         # The listener's first announce waits for its proof-of-work stamp (RNS 1.6),
-        # 40-110 s on the Pi; send only once rnsd has accepted it. "Valid announce" is
-        # logged at loglevel 7 only.
+        # usually 30-120 s on the Pi but with a long tail (over 300 s seen); send only
+        # once rnsd has accepted it. "Valid announce" is logged at loglevel 7 only.
         t_wait = time.time()
-        while time.time() - t_wait < 300:
+        accepted = False
+        while time.time() - t_wait < ANNOUNCE_WAIT_S:
             r = ssh(f"grep -c 'Valid announce for <{dest}>' ~/flrc-modem/rnsd.log")
             if r.stdout.strip() not in ("", "0"):
+                accepted = True
                 break
             time.sleep(2)
         print(f"listener announce accepted after {time.time() - t_wait:.0f} s")
+        assert accepted, (f"the listener's announce was not ready after {ANNOUNCE_WAIT_S} s "
+                          f"(Reticulum stamp still being computed on the Pi)")
 
         t0 = time.time()
         snd = subprocess.run([str(VENV_BIN / "rncp"), "--config", str(cfg), "-C", "-w", "60",

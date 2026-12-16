@@ -109,7 +109,7 @@ class Soak:
     def rncp(self):
         r = subprocess.run([sys.executable, "-m", "pytest", str(HERE / "test_rns_hil.py"), "-m",
                             "hil", "-q", "-s", "-x", "-k", "rncp_1mb"],
-                           capture_output=True, text=True, timeout=600)
+                           capture_output=True, text=True, timeout=1500)
         m = re.search(r"rncp .* = ([0-9.]+) kB/s", r.stdout)
         print(f"rncp: {'ok' if r.returncode == 0 else 'FAILED'} "
               f"{m.group(1) + ' kB/s' if m else ''}", flush=True)
