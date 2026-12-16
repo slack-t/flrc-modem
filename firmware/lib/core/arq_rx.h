@@ -6,7 +6,10 @@
 // Returns false when there is no room; delivery stops and is retried on pump().
 using SduSink = bool (*)(void* ctx, const uint8_t* d, uint16_t n);
 
-struct ArqRxStats { uint32_t rx_seg, rx_dup, rx_out_of_window, sdu_delivered, sdu_crc_fail, resync; };
+struct ArqRxStats {
+    uint32_t rx_seg, rx_dup, rx_out_of_window, sdu_delivered, sdu_crc_fail, resync;
+    uint64_t bytes_delivered;
+};
 
 // Selective-repeat receiver: stores segments in a reorder ring, walks the SDU
 // record stream in order and delivers SDUs whose CRC32 checks. A segment is

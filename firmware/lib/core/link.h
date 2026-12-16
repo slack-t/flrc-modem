@@ -26,6 +26,11 @@ public:
     int64_t next_deadline_us() const { return mac_.next_deadline_us(); }
     // Before the Link is destroyed: delivers complete received records the sink
     // takes and returns the SDUs that will be lost (the rest, plus everything queued).
+    // Send-stream bytes the peer acknowledged / SDU bytes handed to the sink.
+    unsigned long long acked_bytes() const {
+        return (unsigned long long)tx_.stats().seg_acked * kDataPayload;
+    }
+    unsigned long long delivered_bytes() const { return rx_.stats().bytes_delivered; }
     uint32_t shutdown();
     void fill_stats(Stats& s) const;
     // Non-counter state as "key=value ..." for STATS replies.

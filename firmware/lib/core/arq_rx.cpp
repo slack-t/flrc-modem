@@ -69,6 +69,7 @@ void ArqRx::pump() {
             if (!sink_(ctx_, rec_, rec_len_)) return;
             pending_ = false;
             stats_.sdu_delivered++;
+            stats_.bytes_delivered += rec_len_;
         }
         if (deliver_ == ack_) return;               // next segment not here yet
         Slot& s = slot(deliver_);
@@ -124,11 +125,13 @@ uint32_t ArqRx::restart() {
     const SduSink real = sink_;
     void* const real_ctx = ctx_;
     const uint32_t delivered = stats_.sdu_delivered;
+    const uint64_t delivered_bytes = stats_.bytes_delivered;
     uint32_t dropped = 0;
     sink_ = [](void* c, const uint8_t*, uint16_t) { ++*static_cast<uint32_t*>(c); return true; };
     ctx_ = &dropped;
     pump();
     stats_.sdu_delivered = delivered;
+    stats_.bytes_delivered = delivered_bytes;
     sink_ = real;
     ctx_ = real_ctx;
     reset();

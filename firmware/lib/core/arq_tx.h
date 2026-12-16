@@ -3,7 +3,7 @@
 #include <cstdint>
 #include "wire.h"
 
-struct ArqTxStats { uint32_t tx_new, tx_retx, abandoned, sdu_rejected_len; };
+struct ArqTxStats { uint32_t tx_new, tx_retx, abandoned, sdu_rejected_len, seg_acked; };
 
 // Selective-repeat sender over a byte stream of SDU records
 // (len u16 LE | bytes | crc32 LE). Segment k is stream bytes [k*123, (k+1)*123).

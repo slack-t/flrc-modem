@@ -245,14 +245,25 @@ void Link::fill_stats(Stats& s) const {
 }
 
 size_t Link::format_state(char* out, size_t cap) const {
+    const MacTiming& tm = mac_.timing();
+    const ArqTxStats& ts = tx_.stats();
+    const unsigned long long air_tx =
+        (unsigned long long)(ts.tx_new + ts.tx_retx) * tm.data_pkt_us +
+        (unsigned long long)bursts_ * tm.ctrl_pkt_us;
+    const unsigned long long air_rx =
+        (unsigned long long)data_rx_ * tm.data_pkt_us + (unsigned long long)ctrl_rx_ * tm.ctrl_pkt_us;
     int n = snprintf(out, cap,
-                     "role=%s link=%s down_reason=%s rendezvous=%d rssi=%d peer_per_q8=%u "
-                     "my_per_q8=%u queue_pkts=%u rx_stalled=%d frame=%u chan=%u chan_loss_pm=%u",
+                     "role=%s link=%s link_up=%d down_reason=%s rendezvous=%d rssi=%d peer_per_q8=%u "
+                     "my_per_q8=%u per_q8=%u queue_pkts=%u rx_stalled=%d frame=%u chan=%u chan_mhz=%u "
+                     "chan_loss_pm=%u airtime_tx_us=%llu airtime_rx_us=%llu acked_bytes=%llu "
+                     "delivered_bytes=%llu",
                      mac_.role() == Role::MASTER ? "master" : "slave",
-                     mac_.link_up() ? "UP" : "DOWN", *mac_.down_reason() ? mac_.down_reason() : "-",
-                     mac_.in_rendezvous() ? 1 : 0, peer_rssi_, peer_per_q8_, my_per_q8_,
-                     tx_.queue_pkts(), rx_.stalled() ? 1 : 0, mac_.frame(), freq_,
-                     chan_.loss_permille());
+                     mac_.link_up() ? "UP" : "DOWN", mac_.link_up() ? 1 : 0,
+                     *mac_.down_reason() ? mac_.down_reason() : "-",
+                     mac_.in_rendezvous() ? 1 : 0, peer_rssi_, peer_per_q8_, my_per_q8_, my_per_q8_,
+                     tx_.queue_pkts(), rx_.stalled() ? 1 : 0, mac_.frame(), freq_, freq_,
+                     chan_.loss_permille(), air_tx, air_rx, acked_bytes(),
+                     (unsigned long long)rx_.stats().bytes_delivered);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 

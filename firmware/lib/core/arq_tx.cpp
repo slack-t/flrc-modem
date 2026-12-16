@@ -106,12 +106,16 @@ void ArqTx::on_ack(uint16_t ack_base, const uint8_t sack[16], uint32_t frame) {
     // outside what we have sent.
     uint32_t ack = base_ + (uint16_t)(ack_base - (uint16_t)base_);
     if (ack - base_ > next_new_ - base_) return;
-    for (uint32_t k = base_; k != ack; k++) seg(k).acked = true;
+    for (uint32_t k = base_; k != ack; k++) {
+        if (!seg(k).acked) stats_.seg_acked++;
+        seg(k).acked = true;
+    }
     uint32_t highest = ack;   // one past the highest segment the peer reports
     for (int i = 0; i < 128; i++) {
         if (!(sack[i / 8] & (1u << (i % 8)))) continue;
         uint32_t k = ack + 1 + (uint32_t)i;
         if (k - base_ >= next_new_ - base_) break;
+        if (!seg(k).acked) stats_.seg_acked++;
         seg(k).acked = true;
         highest = k + 1;
     }

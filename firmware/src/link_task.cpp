@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 #include "host_task.h"
 #include "link.h"
+#include "rate.h"
 #include "session.h"
 #include "radio_test.h"
 #include "sx1280.h"
@@ -26,7 +27,8 @@ uint16_t s_session;
 std::atomic<bool> s_power_pending{false};
 uint32_t s_mac_lo;
 SemaphoreHandle_t s_state_mutex;
-char s_state[256];
+char s_state[640];
+RateMeter s_good_tx, s_good_rx;   // written by the link task, read under s_state_mutex
 LinkStatus s_status;
 
 // Airtime per packet for each coding rate (CR 3/4 measured; others estimated from the spike).
@@ -91,7 +93,10 @@ void build_link() {
 
 size_t stats_extra(char* out, size_t cap) {
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    int n = snprintf(out, cap, "%s cfg_role=%s cr=%u power=%d rdv=%u session=%04x", s_state,
+    int n = snprintf(out, cap,
+                     "%s goodput_tx_kbps=%u goodput_rx_kbps=%u cfg_role=%s cr=%u power=%d rdv=%u "
+                     "session=%04x",
+                     s_state, (unsigned)s_good_tx.kbps(), (unsigned)s_good_rx.kbps(),
                      role_name(s_set.role), s_set.cr, s_set.power_dbm, s_set.rdv_mhz, s_session);
     xSemaphoreGive(s_state_mutex);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
@@ -114,7 +119,10 @@ void publish_state() {
     ls.master = s_link->mac().role() == Role::MASTER;
     ls.chan_mhz = s_link->current_freq();
     ls.rssi = s_link->peer_rssi();
+    const int64_t now = esp_timer_get_time();
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    s_good_tx.sample(s_link->acked_bytes(), now);
+    s_good_rx.sample(s_link->delivered_bytes(), now);
     memcpy(s_state, buf, sizeof s_state);
     s_status = ls;
     xSemaphoreGive(s_state_mutex);

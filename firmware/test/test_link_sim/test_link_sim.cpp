@@ -1,5 +1,6 @@
 #include <unity.h>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <random>
@@ -330,6 +331,39 @@ static void test_peer_restart_keeps_queued_data() {
     TEST_ASSERT_EQUAL(missing, st.sdu_drop_restart);
 }
 
+
+static unsigned long long key_value(const char* s, const char* key) {
+    const char* p = strstr(s, key);
+    TEST_ASSERT_NOT_NULL_MESSAGE(p, key);
+    return strtoull(p + strlen(key), nullptr, 10);
+}
+
+// Spec 6.8 / plan Task 11 keys that come from the Link.
+static void test_state_reports_required_keys() {
+    Sim s(0, 0, 0);
+    Source src(8, 500);
+    s.run(2000000, &src, nullptr);
+    char st[512];
+    s.a->format_state(st, sizeof st);
+    printf("%s\n", st);
+    TEST_ASSERT_EQUAL(1, key_value(st, "link_up="));
+    TEST_ASSERT_TRUE(key_value(st, "chan_mhz=") >= 2402);
+    key_value(st, "per_q8=");
+    Stats sa{};
+    s.a->fill_stats(sa);
+    // Every data packet sent costs data_pkt_us of airtime, every burst one control.
+    MacTiming t;
+    unsigned long long want = (unsigned long long)(sa.tx_new + sa.tx_retx) * t.data_pkt_us +
+                              (unsigned long long)sa.bursts_tx * t.ctrl_pkt_us;
+    TEST_ASSERT_EQUAL((double)want, (double)key_value(st, "airtime_tx_us="));
+    TEST_ASSERT_TRUE(key_value(st, "airtime_rx_us=") > 0);
+    // Acknowledged stream bytes: at least the SDU bytes the peer got.
+    TEST_ASSERT_TRUE(key_value(st, "acked_bytes=") >= s.nb.got_bytes);
+    char sb[512];
+    s.b->format_state(sb, sizeof sb);
+    TEST_ASSERT_EQUAL((double)s.nb.got_bytes, (double)key_value(sb, "delivered_bytes="));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
@@ -338,6 +372,7 @@ int main() {
     RUN_TEST(test_peer_restart_recovers);
     RUN_TEST(test_local_rebuild_resumes_both_ways);
     RUN_TEST(test_peer_restart_keeps_queued_data);
+    RUN_TEST(test_state_reports_required_keys);
     RUN_TEST(test_receiver_host_stall_no_loss);
     RUN_TEST(test_burst_us_matches_packets_sent);
     RUN_TEST(test_idle_beacon_rate);

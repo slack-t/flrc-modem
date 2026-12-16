@@ -13,6 +13,7 @@
     X(sdu_rejected_len)   \
     X(cmd_overrun)        \
     X(credit_grants)      \
+    X(credit_wait)        \
     X(radio_tx)           \
     X(radio_rx)           \
     X(radio_crc)          \

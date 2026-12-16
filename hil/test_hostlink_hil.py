@@ -60,8 +60,10 @@ def test_reconnect_mid_flood(port):
     try:
         info = dev.hello()
         assert 0 <= int(info["credits"]) <= 32
-        # Whatever is left over from before the reconnect comes out first, in order,
-        # and only as SDUs we actually sent; then the second batch arrives exactly.
+        # Leftovers from before the reconnect are only SDUs we actually sent. This does
+        # NOT show that nothing was lost: what the device wrote while the port was
+        # closed is discarded by Linux, with no counter (see host/README.md, Limits).
+        # The second batch, sent after the reconnect, must arrive exactly.
         received, done = [], threading.Event()
         stale = []
         while (d := dev.recv_sdu(timeout=0.5)) is not None:

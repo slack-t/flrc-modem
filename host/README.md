@@ -48,6 +48,19 @@ when the modem has granted a credit (the device's free buffer count), so a slow 
 link pushes back into Reticulum rather than dropping packets. If the modem is unplugged
 or reset, the interface goes offline and reconnects every 2 s.
 
+## Limits
+
+- **Closing the port loses data towards the host.** Data the modem has delivered
+  to USB while no program has the port open (for example while `rnsd` restarts) is
+  discarded by the Linux tty layer; the modem cannot see or count this. Data in the
+  other direction is not affected: the modem only takes what it has credit for.
+- **A peer restart may repeat data.** When the other board restarts, everything
+  it had not acknowledged is sent again, so a few packets it already delivered can
+  arrive twice. Reticulum drops such duplicates. Losses are counted in STATS
+  (`sdu_drop_restart`, `sdu_drop_reconfig`).
+- **Changing role, mode or rdv rebuilds the link** and drops what the local board
+  still had queued (counted in `sdu_drop_reconfig`); `power` is applied in place.
+
 ## Tests
 
 ```bash

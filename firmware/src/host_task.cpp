@@ -58,6 +58,7 @@ void rx_task(void*) {
                 Sdu* s = pool_get(0);          // pool count drops before the grant count
                 if (s_granted > 0) s_granted--;
                 if (!s) { g_stats.ingress_overrun++; continue; }
+                if (free_ingress() == 0) g_stats.credit_wait++;   // host now waits for credit
                 s->len = (uint16_t)dec.len();
                 memcpy(s->data, dec.payload(), dec.len());
                 xQueueSend(g_ingress, &s, portMAX_DELAY);  // depth == pool size: never blocks
@@ -82,7 +83,7 @@ void send_hello() {
 }
 
 void send_stats() {
-    static char out[1536];
+    static char out[2040];      // one HostLink frame (max 2048 bytes)
     size_t n = stats_format(g_stats, out, sizeof out);
     n += snprintf(out + n, sizeof out - n, " loop=%d credits_free=%d egress_free=%d", s_loop ? 1 : 0,
                   free_ingress(), (int)uxQueueMessagesWaiting(s_free[1]));
