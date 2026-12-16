@@ -12,7 +12,12 @@
     X(ingress_overrun)    \
     X(sdu_rejected_len)   \
     X(cmd_overrun)        \
-    X(credit_grants)
+    X(credit_grants)      \
+    X(radio_tx)           \
+    X(radio_rx)           \
+    X(radio_crc)          \
+    X(radio_reset)        \
+    X(radio_busy_to)
 
 struct Stats {
 #define X(name) uint32_t name;

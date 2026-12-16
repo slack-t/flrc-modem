@@ -1,0 +1,46 @@
+#pragma once
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "driver/spi_master.h"
+#include "radio_port.h"
+
+// Direct SPI driver for the SX1280 in FLRC mode (1.3 Mbaud, BT 0.5, 4-byte CRC).
+// Not thread-safe: one task owns the radio.
+class Sx1280 : public RadioPort {
+public:
+    bool init();                                   // SPI bus, GPIOs, DIO1 interrupt
+    bool configure(const RadioConfig& c) override;
+    void set_freq(uint16_t mhz) override;
+    void start_rx() override;
+    size_t tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_t n) override;
+    bool read_rx(RxPacket& out) override;
+    int8_t noise_rssi() override;
+    void set_irq_task(TaskHandle_t t) { irq_task_ = t; }
+    const RadioConfig& config() const { return cfg_; }
+    uint8_t status();
+
+private:
+    static void IRAM_ATTR dio1_isr(void* arg);
+    bool wait_busy(uint32_t timeout_us);
+    void xfer(size_t n, bool want_rx);
+    void cmd(uint8_t op, const uint8_t* p, size_t n);
+    void cmd1(uint8_t op, uint8_t a) { cmd(op, &a, 1); }
+    uint16_t get_irq();
+    void clr_irq(uint16_t m);
+    void set_buf_base(uint8_t tx, uint8_t rx);
+    void set_payload_len(uint8_t len);
+    void write_buf(uint8_t off, const uint8_t* d, size_t n);
+    void hw_reset();
+    bool apply_config();
+    void recover();                                 // counted reset + reconfigure
+
+    spi_device_handle_t spi_ = nullptr;
+    TaskHandle_t irq_task_ = nullptr;
+    RadioConfig cfg_;
+    uint8_t pkt_len_ = 0;          // payload length currently in the packet params
+    bool busy_fault_ = false;
+    bool in_recover_ = false;
+    int64_t busy_since_ = 0;
+    uint8_t txb_[136];
+    uint8_t rxb_[136];
+};
