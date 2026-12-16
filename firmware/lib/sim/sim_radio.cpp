@@ -20,6 +20,10 @@ size_t SimRadio::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_
         if (ok && freq_ == air_.bad_freq_ &&
             std::uniform_real_distribution<double>(0, 1)(air_.rng_) < air_.bad_loss_)
             ok = false;
+        if (ok && !ctrl && air_.drop_data_[idx_] > 0) {
+            air_.drop_data_[idx_]--;
+            ok = false;
+        }
         if (!ok) continue;
         p.crc_ok = true;
         p.rssi = -70;

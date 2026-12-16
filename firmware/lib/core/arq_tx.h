@@ -28,7 +28,9 @@ public:
     // abandon limits are frozen until it clears.
     void set_peer_stalled(bool stalled, int64_t now_us);
     uint16_t discard_to() const { return (uint16_t)base_; }
-    uint16_t queue_pkts() const;
+    // Packets the sender wants to send in burst `frame`: new data, segments the
+    // peer reported missing, and unacked segments whose retransmit timer has run out.
+    uint16_t queue_pkts(uint32_t frame) const;
     void reset(uint16_t first_seq);
     // Peer restarted: renumber everything not yet acknowledged from first_seq and
     // send it again. Returns the SDUs lost (a record whose head was acknowledged).

@@ -182,6 +182,30 @@ static void test_burst_us_matches_packets_sent() {
     TEST_ASSERT_TRUE(s.air.radio(0).max_burst_mismatch_us() == 0);
 }
 
+// A lone segment on an otherwise idle link is lost on air: nothing after it can
+// reveal the gap, so only the retransmit timer can recover it (HIL soak 2026-12-16:
+// an RNS link request was abandoned after 2 s with zero retransmissions).
+static void lone_segment_lost(bool from_master) {
+    Sim s(0, 0, 0);
+    s.run(1000000, nullptr, nullptr);                          // link up, idle
+    uint8_t d[83] = {7};
+    Link& tx = from_master ? *s.a : *s.b;
+    Node& rx = from_master ? s.nb : s.na;
+    s.air.drop_next_data(from_master ? 0 : 1, 1);            // its first transmission
+    tx.submit_sdu(d, sizeof d);
+    s.run(s.air.now() + 3000000, nullptr, nullptr);
+    Stats st{};
+    tx.fill_stats(st);
+    printf("lone segment (%s): delivered %zu, retx %u, abandoned %u\n",
+           from_master ? "master" : "slave", rx.got.size(), (unsigned)st.tx_retx,
+           (unsigned)st.abandoned);
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_EQUAL(1, rx.got.size());
+}
+
+static void test_lone_lost_segment_retransmitted_master() { lone_segment_lost(true); }
+static void test_lone_lost_segment_retransmitted_slave() { lone_segment_lost(false); }
+
 static void test_idle_beacon_rate() {
     // Idle link: one master burst every idle cadence (50 ms), answered by the slave.
     Sim s(0, 0, 0);
@@ -375,6 +399,8 @@ int main() {
     RUN_TEST(test_state_reports_required_keys);
     RUN_TEST(test_receiver_host_stall_no_loss);
     RUN_TEST(test_burst_us_matches_packets_sent);
+    RUN_TEST(test_lone_lost_segment_retransmitted_master);
+    RUN_TEST(test_lone_lost_segment_retransmitted_slave);
     RUN_TEST(test_idle_beacon_rate);
     RUN_TEST(test_idle_beacon_rate_slave_silent);
     RUN_TEST(test_link_moves_off_bad_channel);

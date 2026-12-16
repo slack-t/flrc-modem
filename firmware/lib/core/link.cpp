@@ -189,7 +189,7 @@ void Link::send_burst(const MacAction& a, int64_t now_us) {
     rx_.fill_ack(c.ack_base, c.sack);
     c.discard_to = tx_.discard_to();
     c.rx_stalled = rx_.stalled();
-    c.queue_pkts = tx_.queue_pkts();
+    c.queue_pkts = tx_.queue_pkts(burst + 1);
     c.rssi = peer_rssi_;
     c.per_q8 = peer_per_q8_;
     encode_control(c, pkts[0]);
@@ -212,7 +212,7 @@ void Link::send_burst(const MacAction& a, int64_t now_us) {
 
 void Link::on_tick(int64_t now_us) {
     rx_.pump();
-    mac_.set_my_queue(tx_.queue_pkts());
+    mac_.set_my_queue(tx_.queue_pkts(bursts_ + 1));
     MacAction a = mac_.on_tick(now_us);
     channel_housekeeping(now_us);      // after the MAC has applied its timeouts
     if (a.kind == MacAction::TX_BURST) send_burst(a, now_us);
@@ -261,7 +261,7 @@ size_t Link::format_state(char* out, size_t cap) const {
                      mac_.link_up() ? "UP" : "DOWN", mac_.link_up() ? 1 : 0,
                      *mac_.down_reason() ? mac_.down_reason() : "-",
                      mac_.in_rendezvous() ? 1 : 0, peer_rssi_, peer_per_q8_, my_per_q8_, my_per_q8_,
-                     tx_.queue_pkts(), rx_.stalled() ? 1 : 0, mac_.frame(), freq_, freq_,
+                     tx_.queue_pkts(bursts_ + 1), rx_.stalled() ? 1 : 0, mac_.frame(), freq_, freq_,
                      chan_.loss_permille(), air_tx, air_rx, acked_bytes(),
                      (unsigned long long)rx_.stats().bytes_delivered);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);

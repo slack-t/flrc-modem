@@ -133,11 +133,13 @@ void ArqTx::set_peer_stalled(bool stalled, int64_t now_us) {
     peer_stalled_ = stalled;
 }
 
-uint16_t ArqTx::queue_pkts() const {
+uint16_t ArqTx::queue_pkts(uint32_t frame) const {
     uint32_t n = 0;
     for (uint32_t k = base_; k != next_new_; k++) {
         const Seg& s = segs_[k % kSegments];
-        if (!s.acked && s.needs_retx) n++;
+        if (s.acked) continue;
+        // While the peer's host is stalled, resending on the timer only burns airtime.
+        if (s.needs_retx || (!peer_stalled_ && frame - s.last_tx_frame >= kRetxFrames)) n++;
     }
     n += (wseg_ - next_new_) + (woff_ ? 1 : 0);
     return (uint16_t)(n > 0xFFFF ? 0xFFFF : n);

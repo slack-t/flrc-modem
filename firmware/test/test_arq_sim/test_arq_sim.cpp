@@ -71,7 +71,7 @@ Result run(ChannelSim fwd, ChannelSim back, int nsdu, uint32_t refuse_steps = 0,
             tx.on_ack((uint16_t)(ack[0] | ack[1] << 8), ack + 2, step);
             tx.set_peer_stalled(ack[18] != 0, now);
         }
-        if (pushed == r.sent.size() && tx.queue_pkts() == 0 && tx.discard_to() == (uint16_t)tx.stats().tx_new &&
+        if (pushed == r.sent.size() && tx.queue_pkts(step) == 0 && tx.discard_to() == (uint16_t)tx.stats().tx_new &&
             step > refuse_steps) {
             rx.pump();
             r.finished = true;

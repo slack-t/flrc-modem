@@ -46,9 +46,12 @@ public:
     // Extra loss on one frequency (both directions), e.g. Wi-Fi interference.
     void set_freq_loss(uint16_t mhz, double p) { bad_freq_ = mhz; bad_loss_ = p; }
     void set_noise(uint16_t mhz, int8_t rssi) { noise_.push_back({mhz, rssi}); }
+    // Loses the next `n` data packets sent by side `from` (control packets pass).
+    void drop_next_data(int from, uint32_t n) { drop_data_[from] = n; }
 
 private:
     friend class SimRadio;
+    uint32_t drop_data_[2] = {0, 0};
     MacTiming t_;
     int64_t now_ = 0;
     ChannelSim ch_[2];

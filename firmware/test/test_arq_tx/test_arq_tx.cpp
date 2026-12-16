@@ -181,7 +181,20 @@ static void test_seq_wraparound_65535_to_0() {
     ack_upto(tx, 2, 1);
     TEST_ASSERT_EQUAL(free0, tx.free_bytes());
     TEST_ASSERT_EQUAL(2, tx.discard_to());
-    TEST_ASSERT_EQUAL(0, tx.queue_pkts());
+    TEST_ASSERT_EQUAL(0, tx.queue_pkts(1));
+}
+
+static void test_queue_counts_segment_due_for_timer_retx() {
+    // An unacked segment whose retransmit timer has run out is work to do: the MAC
+    // must give a slot for it even when nothing new is queued.
+    ArqTx tx;
+    fill_segments(tx, 1);
+    Sent s;
+    TEST_ASSERT_TRUE(next(tx, s, 0, 10));
+    TEST_ASSERT_EQUAL(0, tx.queue_pkts(10 + ArqTx::kRetxFrames - 1));   // not yet due
+    TEST_ASSERT_EQUAL(1, tx.queue_pkts(10 + ArqTx::kRetxFrames));       // due
+    ack_upto(tx, 1, 11);
+    TEST_ASSERT_EQUAL(0, tx.queue_pkts(10 + ArqTx::kRetxFrames));       // acked: nothing
 }
 
 static void test_stream_full_rejects_without_counting() {
@@ -280,6 +293,7 @@ int main() {
     RUN_TEST(test_abandon_after_2s_age);
     RUN_TEST(test_window_full_blocks_new_data);
     RUN_TEST(test_seq_wraparound_65535_to_0);
+    RUN_TEST(test_queue_counts_segment_due_for_timer_retx);
     RUN_TEST(test_stream_full_rejects_without_counting);
     RUN_TEST(test_length_field_never_straddles_segment);
     RUN_TEST(test_peer_stalled_freezes_abandon_and_new_data);
