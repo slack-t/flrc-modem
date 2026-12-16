@@ -18,6 +18,8 @@ public:
     void set_irq_task(TaskHandle_t t) { irq_task_ = t; }
     const RadioConfig& config() const { return cfg_; }
     uint8_t status();
+    // Test hook: the chip forgets its configuration (as after a silent reset).
+    void inject_chip_reset() { hw_reset(); }
 
 private:
     static void IRAM_ATTR dio1_isr(void* arg);
@@ -41,6 +43,8 @@ private:
     bool busy_fault_ = false;
     bool in_recover_ = false;
     int64_t busy_since_ = 0;
+    int64_t last_mode_check_ = 0;
+    static constexpr int64_t kModeCheckUs = 250000;
     uint8_t txb_[136];
     uint8_t rxb_[136];
 };

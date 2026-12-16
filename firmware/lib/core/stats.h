@@ -18,6 +18,8 @@
     X(radio_crc)          \
     X(radio_reset)        \
     X(radio_busy_to)      \
+    X(radio_txfail)       \
+    X(radio_mode_err)     \
     X(tx_new)             \
     X(tx_retx)            \
     X(abandoned)          \

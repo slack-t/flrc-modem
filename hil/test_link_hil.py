@@ -61,7 +61,8 @@ def test_bidirectional():
         assert int(s["bad"]) == 0
         assert int(s["gaps"]) == 0
         assert int(s["rx_bytes"]) * 8 / 60 / 1000 >= 200
-    assert int(a["rx_sdus"]) == int(b["tx_sdus"]) and int(b["rx_sdus"]) == int(a["tx_sdus"])
+    # No exact count here: the Pi starts sending before the laptop's port is open, and
+    # Linux discards what arrives on a closed tty (outside the modem's control).
 
 
 def test_receiver_stall():
@@ -99,3 +100,28 @@ def test_two_masters_resolve():
     finally:
         for where in ("local", "pi"):
             run(where, ["role", "auto"], stdout=subprocess.DEVNULL)
+
+
+def test_radio_silent_reset_recovers():
+    """The SX1280 loses its configuration without BUSY sticking (seen on air after
+    ~200 s of heavy RX). `rtest fault` resets the chip without reconfiguring it; the
+    driver must notice within a few seconds and the link must come back."""
+    for _ in range(20):
+        if stats("pi")["link"] == "UP":
+            break
+        time.sleep(0.5)
+    before = int(stats("pi")["radio_reset"])
+    r = run("pi", ["cmd", "rtest fault"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print("\n", r.stdout.strip())
+    up_at = None
+    t0 = time.time()
+    while time.time() - t0 < 8:
+        time.sleep(0.5)
+        st = stats("pi")
+        if int(st["radio_reset"]) > before and st["link"] == "UP":
+            up_at = time.time() - t0
+            break
+    print(f"link back after {up_at} s" if up_at else "link did not come back")
+    assert up_at is not None and up_at < 5
+    tx, rx = tput(["--rx"], ["--tx", "--size", "500"], 10)
+    assert int(rx["rx_bytes"]) * 8 / 10 / 1000 >= 400

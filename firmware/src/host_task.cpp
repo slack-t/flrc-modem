@@ -84,7 +84,8 @@ void send_hello() {
 void send_stats() {
     static char out[1536];
     size_t n = stats_format(g_stats, out, sizeof out);
-    n += snprintf(out + n, sizeof out - n, " loop=%d credits_free=%d", s_loop ? 1 : 0, free_ingress());
+    n += snprintf(out + n, sizeof out - n, " loop=%d credits_free=%d egress_free=%d", s_loop ? 1 : 0,
+                  free_ingress(), (int)uxQueueMessagesWaiting(s_free[1]));
     if (s_stats_extra && n + 2 < sizeof out) {
         out[n++] = ' ';
         n += s_stats_extra(out + n, sizeof out - n);

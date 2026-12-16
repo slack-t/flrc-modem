@@ -8,7 +8,7 @@
 #include "host_task.h"
 
 namespace {
-struct Job { char kind; int a, b; };   // 't' tx(n,len) / 'r' rx(seconds)
+struct Job { char kind; int a, b; };   // 't' tx(n,len) / 'r' rx(seconds) / 'f' fault
 QueueHandle_t s_jobs;
 std::atomic<bool> s_stop{false};
 constexpr int kChunk = 32;
@@ -110,12 +110,14 @@ void cmd_rtest(int argc, char** argv, char* reply, size_t cap) {
     } else if (argc == 3 && !strcmp(argv[1], "rx")) {
         j = {'r', atoi(argv[2]), 0};
         if (j.a < 1) { snprintf(reply, cap, "ERR seconds>=1"); return; }
+    } else if (argc == 2 && !strcmp(argv[1], "fault")) {
+        j = {'f', 0, 0};                  // test hook: chip reset without reconfiguration
     } else if (argc == 2 && !strcmp(argv[1], "stop")) {
         s_stop = true;
         snprintf(reply, cap, "OK");
         return;
     } else {
-        snprintf(reply, cap, "ERR usage: rtest tx <n> <len> | rtest rx <seconds> | rtest stop");
+        snprintf(reply, cap, "ERR usage: rtest tx <n> <len> | rtest rx <seconds> | rtest fault | rtest stop");
         return;
     }
     if (xQueueSend(s_jobs, &j, 0) != pdTRUE) { snprintf(reply, cap, "ERR busy"); return; }
@@ -131,6 +133,10 @@ void rtest_register() {
 bool rtest_poll(Sx1280& radio) {
     Job j;
     if (xQueueReceive(s_jobs, &j, 0) != pdTRUE) return false;
+    if (j.kind == 'f') {
+        radio.inject_chip_reset();
+        return false;                     // the link must find out on its own
+    }
     if (j.kind == 't') run_tx(radio, j.a, j.b);
     else run_rx(radio, j.a);
     return true;

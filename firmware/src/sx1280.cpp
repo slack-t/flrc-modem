@@ -262,7 +262,15 @@ size_t Sx1280::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_t 
         }
         uint16_t irq = get_irq();
         clr_irq(IRQ_ALL);
-        if (irq & IRQ_TX_DONE) { sent++; g_stats.radio_tx++; }
+        if (!(irq & IRQ_TX_DONE)) {
+            // The chip did not send: it has lost its configuration (silent reset,
+            // sleep) or hung. BUSY may look fine, so this is the only sign.
+            g_stats.radio_txfail++;
+            recover();
+            return sent;
+        }
+        sent++;
+        g_stats.radio_tx++;
         cur ^= 0x80;
     }
     start_rx();
@@ -279,7 +287,19 @@ bool Sx1280::read_rx(RxPacket& out) {
         return false;
     }
     busy_since_ = 0;
-    if (!gpio_get_level((gpio_num_t)PIN_DIO1)) return false;
+    if (!gpio_get_level((gpio_num_t)PIN_DIO1)) {
+        // Idle: make sure the chip is still in RX (status bits 7:5 = 0x5). A chip that
+        // reset itself sits in STDBY_RC with BUSY low and never raises DIO1 again.
+        int64_t now = esp_timer_get_time();
+        if (now - last_mode_check_ > kModeCheckUs) {
+            last_mode_check_ = now;
+            if (((status() >> 5) & 0x7) != 0x5) {
+                g_stats.radio_mode_err++;
+                recover();
+            }
+        }
+        return false;
+    }
     out.t_us = esp_timer_get_time();
     uint16_t irq = get_irq();
     clr_irq(IRQ_ALL);
