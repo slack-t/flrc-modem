@@ -34,4 +34,6 @@ void host_set_identity(const char* role, uint16_t session);
 using StatsExtraFn = size_t (*)(char* out, size_t cap);
 void host_set_stats_extra(StatsExtraFn fn);
 
+bool host_loop_mode();           // loopback test mode: the link must not consume ingress
+
 void host_start();

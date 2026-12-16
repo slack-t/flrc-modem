@@ -33,6 +33,7 @@ static void test_master_idle_beacons_every_50ms() {
     TEST_ASSERT_TRUE(a.ctrl.is_master);
     uint16_t f1 = a.ctrl.frame;
     m.on_burst_done(700);
+    m.on_control(ctrl_from(false, 2, 20, 0, 0, 0, true), 2000);   // slave answers: link up
     TEST_ASSERT_EQUAL(MacAction::NONE, m.on_tick(10000).kind);
     TEST_ASSERT_EQUAL(MacAction::NONE, m.on_tick(49999).kind);
     a = m.on_tick(50000);
@@ -120,8 +121,10 @@ static void test_frame_never_exceeds_20ms() {
 static void test_master_starts_next_frame_when_slave_silent() {
     Mac m(Role::MASTER, 10, 1, T);
     m.set_my_queue(10);
-    MacAction a = m.on_tick(0);
-    int64_t done = T.ctrl_pkt_us + a.max_data_pkts * T.data_pkt_us;
+    int64_t now = 0;
+    MacAction a = master_frame_after_reply(m, now, 0);     // link up, then the slave goes quiet
+    TEST_ASSERT_TRUE(a.max_data_pkts > 0);
+    int64_t done = now + T.ctrl_pkt_us + a.max_data_pkts * T.data_pkt_us;
     m.on_burst_done(done);
     int64_t dl = m.next_deadline_us();
     TEST_ASSERT_TRUE(dl >= done + 2 * T.turnaround_us + a.ctrl.grant_us);
@@ -219,6 +222,46 @@ static void test_demoted_master_resumes_after_link_down() {
     TEST_ASSERT_EQUAL(MacAction::TX_BURST, a.kind);
 }
 
+static void test_no_data_bursts_while_link_down() {
+    // Two masters with queued data would otherwise transmit almost continuously and
+    // never hear each other: with the link down only beacons go out.
+    Mac m(Role::MASTER, 10, 1, T);
+    m.set_my_queue(500);
+    MacAction a = m.on_tick(0);
+    TEST_ASSERT_EQUAL(MacAction::TX_BURST, a.kind);
+    TEST_ASSERT_EQUAL(0, a.max_data_pkts);
+    m.on_burst_done(700);
+    TEST_ASSERT_EQUAL(MacAction::NONE, m.on_tick(20000).kind);   // no back-to-back frames
+}
+
+static void test_link_down_beacons_are_jittered() {
+    Mac m(Role::MASTER, 10, 1, T);
+    int64_t last = -1, now = 0;
+    int64_t gaps[6];
+    for (int i = 0; i < 7; i++) {
+        while (m.on_tick(now).kind != MacAction::TX_BURST) now += 100;
+        if (last >= 0) gaps[i - 1] = now - last;
+        last = now;
+        m.on_burst_done(now + 700);
+    }
+    bool differ = false;
+    for (int i = 0; i < 6; i++) {
+        TEST_ASSERT_TRUE(gaps[i] >= (int64_t)T.idle_cadence_us);
+        TEST_ASSERT_TRUE(gaps[i] <= (int64_t)T.idle_cadence_us + 10100);
+        if (gaps[i] != gaps[0]) differ = true;
+    }
+    TEST_ASSERT_TRUE(differ);
+}
+
+static void test_data_flows_once_link_up() {
+    Mac m(Role::MASTER, 10, 1, T);
+    m.set_my_queue(500);
+    int64_t now = 0;
+    MacAction a = master_frame_after_reply(m, now, 0);     // slave answered: link up
+    TEST_ASSERT_EQUAL(MacAction::TX_BURST, a.kind);
+    TEST_ASSERT_TRUE(a.max_data_pkts > 0);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_master_idle_beacons_every_50ms);
@@ -236,5 +279,8 @@ int main() {
     RUN_TEST(test_two_slaves_reports_no_master);
     RUN_TEST(test_auto_role_lower_mac_is_master);
     RUN_TEST(test_demoted_master_resumes_after_link_down);
+    RUN_TEST(test_no_data_bursts_while_link_down);
+    RUN_TEST(test_link_down_beacons_are_jittered);
+    RUN_TEST(test_data_flows_once_link_up);
     return UNITY_END();
 }

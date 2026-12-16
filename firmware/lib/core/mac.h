@@ -8,7 +8,7 @@ enum class Role { MASTER, SLAVE, AUTO };
 struct MacTiming {
     uint32_t data_pkt_us = 1360, ctrl_pkt_us = 650, turnaround_us = 150, max_frame_us = 20000,
              idle_cadence_us = 50000, slave_sync_timeout_us = 200000, link_down_us = 1000000,
-             rendezvous_after_us = 3000000, reply_slack_us = 2000;
+             rendezvous_after_us = 3000000, reply_slack_us = 2000, beacon_jitter_us = 10000;
 };
 
 struct MacAction {
@@ -51,6 +51,7 @@ private:
     MacAction slave_burst();
     void check_timeouts(int64_t now_us);
     Control base_ctrl() const;
+    uint32_t jitter();
 
     MacTiming t_;
     Role configured_;
@@ -71,4 +72,5 @@ private:
     uint16_t peer_session_ = 0;
     bool session_changed_ = false;
     uint32_t sync_losses_ = 0, peer_restarts_ = 0;
+    uint32_t rng_;
 };

@@ -28,6 +28,7 @@ class Device:
         self._cmd_lock = threading.Lock()
         self._tx_lock = threading.Lock()
         self._seq = 0
+        self._paused = threading.Event()
         self.logs = []
         self.error = None
         self.decoder = hl.Decoder()
@@ -71,6 +72,9 @@ class Device:
     # -- reader ----------------------------------------------------------
     def _read_loop(self):
         while not self._stop.is_set():
+            if self._paused.is_set():
+                time.sleep(0.01)
+                continue
             try:
                 data = self.ser.read(65536)
             except (serial.SerialException, OSError, TypeError) as e:
@@ -183,6 +187,25 @@ class Device:
             return self._rx.get(timeout=timeout)
         except queue.Empty:
             return None
+
+    def pause_reading(self, paused: bool):
+        """Stop reading the serial port (simulates a host that cannot keep up)."""
+        if paused:
+            self._paused.set()
+        else:
+            self._paused.clear()
+
+    def reopen(self, timeout=20.0):
+        """Close and reopen, waiting for the port to come back (e.g. after a board reset)."""
+        self.close()
+        deadline = time.time() + timeout
+        while True:
+            try:
+                return self.open()
+            except (serial.SerialException, OSError, TimeoutError, DeviceError):
+                if time.time() > deadline:
+                    raise
+                time.sleep(0.5)
 
     @property
     def credits(self):

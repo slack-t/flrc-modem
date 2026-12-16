@@ -1,0 +1,98 @@
+"""On-air link acceptance (fixed channel 2460 MHz). Run: pytest hil/test_link_hil.py -m hil -s
+
+Each test starts the receiver on the Pi over ssh, then the sender on the laptop,
+and parses the TPUT summary lines both print.
+"""
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from radio import parse_kv  # noqa: E402
+from run import pi_cmd, run  # noqa: E402
+
+pytestmark = pytest.mark.hil
+LONG = int(os.environ.get("FLRC_LONG_SECONDS", "600"))
+
+
+def tput(pi_args, local_args, seconds):
+    for where in ("local", "pi"):
+        run(where, ["cmd", "reset_stats"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pi = subprocess.Popen(pi_cmd(["tput", "--seconds", str(seconds + 8), *pi_args]),
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(3)
+    lo = run("local", ["tput", "--seconds", str(seconds), *local_args],
+             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=seconds + 120)
+    out, _ = pi.communicate(timeout=seconds + 120)
+    def summary(text, who):
+        lines = [l for l in text.splitlines() if l.startswith("TPUT")]
+        assert lines, f"no TPUT from {who}:\n{text}"
+        return parse_kv(lines[-1])
+    return summary(lo.stdout, "laptop"), summary(out, "pi")
+
+
+def stats(where):
+    r = run(where, ["stats"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return parse_kv(r.stdout)
+
+
+def test_goodput_one_way_long():
+    tx, rx = tput(["--rx"], ["--tx", "--size", "500"], LONG)
+    print("\nTX", tx, "\nRX", rx)
+    assert int(rx["bad"]) == 0
+    assert int(rx["gaps"]) == 0
+    assert float(rx["goodput_kbps"]) >= 500
+    for where in ("local", "pi"):
+        st = stats(where)
+        assert int(st["sdu_crc_fail"]) == 0
+        assert int(st["abandoned"]) == 0
+
+
+def test_bidirectional():
+    a, b = tput(["--rx", "--tx", "--size", "500"], ["--rx", "--tx", "--size", "500"], 60)
+    print("\nlaptop", a, "\npi", b)
+    for s in (a, b):
+        assert int(s["bad"]) == 0
+        assert int(s["gaps"]) == 0
+        assert float(s["goodput_kbps"]) >= 200
+
+
+def test_receiver_stall():
+    tx, rx = tput(["--rx", "--stall-at", "10", "--stall-for", "30"], ["--tx", "--size", "500"], 60)
+    print("\nTX", tx, "\nRX", rx)
+    assert int(rx["bad"]) == 0
+    assert int(rx["gaps"]) == 0
+    assert int(rx["rx_sdus"]) > 1000
+    assert int(stats("local")["abandoned"]) == 0
+
+
+def test_reset_peer_mid_transfer():
+    tx, rx = tput(["--rx", "--reboot-at", "15"], ["--tx", "--size", "500"], 45)
+    print("\nTX", tx, "\nRX", rx)
+    assert int(rx["bad"]) == 0
+    assert int(rx["rx_after_reboot"]) > 1000          # traffic resumed after the reset
+    st = stats("local")
+    assert int(st["peer_restart"]) >= 1
+    assert int(st["sdu_crc_fail"]) == 0
+
+
+def test_two_masters_resolve():
+    """Both boards forced to master: the higher MAC must step down and data must flow."""
+    try:
+        for where in ("local", "pi"):
+            run(where, ["role", "master"], stdout=subprocess.DEVNULL)
+        time.sleep(3)
+        st = {w: stats(w) for w in ("local", "pi")}
+        print("\n", {w: (s["role"], s["link"]) for w, s in st.items()})
+        assert sorted(s["role"] for s in st.values()) == ["master", "slave"]
+        assert all(s["link"] == "UP" for s in st.values())
+        tx, rx = tput(["--rx"], ["--tx", "--size", "500"], 15)
+        assert int(rx["gaps"]) == 0 and int(rx["bad"]) == 0
+        assert float(rx["goodput_kbps"]) >= 400
+    finally:
+        for where in ("local", "pi"):
+            run(where, ["role", "auto"], stdout=subprocess.DEVNULL)

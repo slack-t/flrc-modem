@@ -167,6 +167,8 @@ void cmd_reset_stats(int, char**, char* reply, size_t cap) {
 
 Sdu* sdu_alloc_egress() { return pool_get(1); }
 
+bool host_loop_mode() { return s_loop; }
+
 void sdu_free(Sdu* s) { xQueueSend(s_free[s->pool], &s, 0); }
 
 void host_send(FrameType t, const uint8_t* p, size_t n) {

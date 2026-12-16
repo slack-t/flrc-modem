@@ -23,6 +23,26 @@ enum : uint16_t {
     IRQ_CRC_ERR = 0x0040, IRQ_TIMEOUT = 0x4000, IRQ_ALL = 0xFFFF,
 };
 constexpr uint8_t kMaxLen = 127;
+
+// FLRC runs with the radio's whitening off, and long runs of equal bits (zero-filled
+// control fields, padding) fail the CRC on air. Every payload byte is XORed with a
+// fixed PN9 sequence (x^9 + x^5 + 1, seed 0x1FF) before TX and after RX.
+struct Whitening {
+    uint8_t seq[kMaxLen];
+    constexpr Whitening() : seq() {
+        uint16_t lfsr = 0x1FF;
+        for (size_t i = 0; i < kMaxLen; i++) {
+            uint8_t b = 0;
+            for (int k = 0; k < 8; k++) {
+                b |= (uint8_t)((lfsr & 1) << k);
+                uint16_t fb = (uint16_t)(((lfsr >> 0) ^ (lfsr >> 5)) & 1);
+                lfsr = (uint16_t)((lfsr >> 1) | (fb << 8));
+            }
+            seq[i] = b;
+        }
+    }
+};
+constexpr Whitening kWhite;
 }  // namespace
 
 void IRAM_ATTR Sx1280::dio1_isr(void* arg) {
@@ -130,7 +150,7 @@ void Sx1280::set_payload_len(uint8_t len) {
 void Sx1280::write_buf(uint8_t off, const uint8_t* d, size_t n) {
     txb_[0] = OP_WRITE_BUF;
     txb_[1] = off;
-    memcpy(txb_ + 2, d, n);
+    for (size_t i = 0; i < n; i++) txb_[2 + i] = d[i] ^ kWhite.seq[i];
     xfer(n + 2, false);
 }
 
@@ -280,7 +300,7 @@ bool Sx1280::read_rx(RxPacket& out) {
     txb_[0] = OP_READ_BUF;
     txb_[1] = start;
     xfer(len + 3, true);
-    memcpy(out.data, rxb_ + 3, len);
+    for (uint8_t i = 0; i < len; i++) out.data[i] = rxb_[3 + i] ^ kWhite.seq[i];
     out.len = len;
     out.crc_ok = true;
     memset(txb_, 0, 7);

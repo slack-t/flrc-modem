@@ -180,6 +180,25 @@ static void test_burst_us_matches_packets_sent() {
     TEST_ASSERT_TRUE(s.air.radio(0).max_burst_mismatch_us() == 0);
 }
 
+static void test_idle_beacon_rate() {
+    // Idle link: one master burst every idle cadence (50 ms), answered by the slave.
+    Sim s(0, 0, 0);
+    s.run(1000000, nullptr, nullptr);
+    uint32_t m = s.air.radio(0).bursts(), sl = s.air.radio(1).bursts();
+    printf("idle 1 s: master bursts %u, slave bursts %u\n", (unsigned)m, (unsigned)sl);
+    TEST_ASSERT_TRUE(m >= 19 && m <= 22);
+    TEST_ASSERT_TRUE(sl >= 18 && sl <= 22);
+}
+
+static void test_idle_beacon_rate_slave_silent() {
+    Sim s(0, 0, 0);
+    s.air.channel(1).set_loss(1.0);                          // slave replies never arrive
+    s.run(1000000, nullptr, nullptr);
+    uint32_t m = s.air.radio(0).bursts();
+    printf("slave silent 1 s: master bursts %u\n", (unsigned)m);
+    TEST_ASSERT_TRUE(m >= 19 && m <= 22);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
@@ -188,5 +207,7 @@ int main() {
     RUN_TEST(test_peer_restart_recovers);
     RUN_TEST(test_receiver_host_stall_no_loss);
     RUN_TEST(test_burst_us_matches_packets_sent);
+    RUN_TEST(test_idle_beacon_rate);
+    RUN_TEST(test_idle_beacon_rate_slave_silent);
     return UNITY_END();
 }

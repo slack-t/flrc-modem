@@ -61,3 +61,16 @@ def test_vectors_match():
         wire = hl.encode(v["type"], v["seq"], p)
         assert wire.hex() == v["wire_hex"]
         assert zlib.crc32(wire) == v["wire_crc32"]
+
+
+def test_tput_sdu_roundtrip_and_corruption():
+    from flrc import tput
+    d = tput.make_sdu(12345, 500)
+    assert len(d) == 500 and tput.check_sdu(d) == 12345
+    bad = bytearray(d)
+    bad[300] ^= 1
+    assert tput.check_sdu(bytes(bad)) is None
+    r = tput.Receiver()
+    for s in (0, 1, 3):
+        r.take(tput.make_sdu(s, 100))
+    assert (r.sdus, r.gaps, r.bad) == (3, 1, 0)

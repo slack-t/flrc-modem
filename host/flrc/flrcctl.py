@@ -3,6 +3,7 @@ import argparse
 import sys
 import time
 
+from . import tput
 from .device import Device
 
 
@@ -12,10 +13,23 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="action", required=True)
     sub.add_parser("hello")
     sub.add_parser("stats")
+    for name, help_ in (("role", "master|slave|auto"), ("mode", "coding rate 12|34|11"),
+                        ("power", "dBm, -18..13"), ("rdv", "rendezvous MHz")):
+        sub.add_parser(name, help=help_).add_argument("value")
+    sub.add_parser("save", help="store settings in flash")
+    sub.add_parser("reboot")
     c = sub.add_parser("cmd", help="send a raw command and print replies")
     c.add_argument("line")
     c.add_argument("--until", help="keep printing replies until one starts with this")
     c.add_argument("--timeout", type=float, default=2.0)
+    t = sub.add_parser("tput", help="raw throughput test (run on both ends)")
+    t.add_argument("--seconds", type=float, default=30)
+    t.add_argument("--size", type=int, default=500)
+    t.add_argument("--tx", action="store_true")
+    t.add_argument("--rx", action="store_true")
+    t.add_argument("--stall-at", type=float)
+    t.add_argument("--stall-for", type=float, default=0)
+    t.add_argument("--reboot-at", type=float)
     a = ap.parse_args(argv)
 
     with Device(a.port) as dev:
@@ -23,6 +37,20 @@ def main(argv=None):
             print(" ".join(f"{k}={v}" for k, v in dev.hello().items()))
         elif a.action == "stats":
             print(" ".join(f"{k}={v}" for k, v in dev.stats().items()))
+        elif a.action in ("role", "mode", "power", "rdv"):
+            r = dev.command(f"{a.action} {a.value}")
+            print(r)
+            return 1 if r.startswith("ERR") else 0
+        elif a.action in ("save", "reboot"):
+            print(dev.command(a.action))
+        elif a.action == "tput":
+            if not (a.tx or a.rx):
+                ap.error("tput needs --tx and/or --rx")
+            if not 8 <= a.size <= 2048:
+                ap.error("--size must be 8..2048")
+            r = tput.run(dev, a.seconds, tx=a.tx, rx=a.rx, size=a.size, stall_at=a.stall_at,
+                         stall_for=a.stall_for, reboot_at=a.reboot_at)
+            print("TPUT " + " ".join(f"{k}={v}" for k, v in r.items()), flush=True)
         elif a.action == "cmd":
             line = dev.command(a.line, timeout=a.timeout)
             print(line, flush=True)

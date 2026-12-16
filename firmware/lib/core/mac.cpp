@@ -1,7 +1,8 @@
 #include "mac.h"
 
 Mac::Mac(Role role, uint32_t my_mac_lo, uint16_t session, MacTiming t)
-    : t_(t), configured_(role), my_mac_(my_mac_lo), session_(session) {
+    : t_(t), configured_(role), my_mac_(my_mac_lo), session_(session),
+      rng_(my_mac_lo ^ ((uint32_t)session << 16) ^ 0x9E3779B9u) {
     state_ = role == Role::SLAVE ? S_LISTEN : M_WAIT;
     deadline_ = 0;
 }
@@ -42,11 +43,18 @@ int64_t Mac::next_deadline_us() const {
     return INT64_MAX;
 }
 
+uint32_t Mac::jitter() {
+    rng_ = rng_ * 1664525u + 1013904223u;
+    return t_.beacon_jitter_us ? (rng_ >> 8) % t_.beacon_jitter_us : 0;
+}
+
 void Mac::schedule_next_frame(int64_t now_us, bool turnaround) {
     state_ = M_WAIT;
-    bool data = my_queue_ > 0 || peer_queue_ > 0;
+    // Without a peer, only jittered beacons: two masters must leave each other long,
+    // unaligned listening windows, or neither ever hears the other.
+    bool data = link_up_ && (my_queue_ > 0 || peer_queue_ > 0);
     int64_t next = data ? now_us + (turnaround ? t_.turnaround_us : 0)
-                        : frame_start_ + t_.idle_cadence_us;
+                        : frame_start_ + t_.idle_cadence_us + (link_up_ ? 0 : jitter());
     deadline_ = next > now_us ? next : now_us;
 }
 
@@ -54,7 +62,9 @@ MacAction Mac::master_burst(int64_t now_us) {
     const uint32_t budget = t_.max_frame_us - 2 * t_.turnaround_us - 2 * t_.ctrl_pkt_us;
     const uint32_t total = budget / t_.data_pkt_us;
     uint32_t nm = 0, ns = 0;
-    if (my_queue_ && peer_queue_) {
+    if (!link_up_) {
+        // beacon only
+    } else if (my_queue_ && peer_queue_) {
         ns = peer_queue_ < total / 2 ? peer_queue_ : total / 2;
         nm = my_queue_ < total - ns ? my_queue_ : total - ns;
         ns = peer_queue_ < total - nm ? peer_queue_ : total - nm;
