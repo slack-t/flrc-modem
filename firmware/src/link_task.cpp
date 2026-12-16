@@ -24,6 +24,7 @@ uint16_t s_session;
 uint32_t s_mac_lo;
 SemaphoreHandle_t s_state_mutex;
 char s_state[256];
+LinkStatus s_status;
 
 // Airtime per packet for each coding rate (CR 3/4 measured; others estimated from the spike).
 MacTiming timing_for(uint8_t cr) {
@@ -99,8 +100,14 @@ void publish_state() {
 #undef C
     char buf[sizeof s_state];
     s_link->format_state(buf, sizeof buf);
+    LinkStatus ls;
+    ls.up = s_link->mac().link_up();
+    ls.master = s_link->mac().role() == Role::MASTER;
+    ls.chan_mhz = s_link->current_freq();
+    ls.rssi = s_link->peer_rssi();
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     memcpy(s_state, buf, sizeof s_state);
+    s_status = ls;
     xSemaphoreGive(s_state_mutex);
 }
 
@@ -177,6 +184,13 @@ void cmd_reboot(int, char**, char* reply, size_t cap) {
     (void)cap;
 }
 }  // namespace
+
+void link_get_status(LinkStatus& out) {
+    if (!s_state_mutex) return;
+    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    out = s_status;
+    xSemaphoreGive(s_state_mutex);
+}
 
 void link_start(const Settings& s, uint16_t session) {
     s_set = s;

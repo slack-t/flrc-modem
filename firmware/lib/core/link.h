@@ -31,6 +31,7 @@ public:
     // Startup noise scan result (the caller tunes the radio and measures).
     void seed_noise(uint16_t mhz, int8_t rssi) { chan_.seed_noise(mhz, rssi); }
     uint16_t current_freq() const { return freq_; }
+    int8_t peer_rssi() const { return peer_rssi_; }
     uint32_t chan_switches() const { return chan_switch_; }
     uint32_t chan_fallbacks() const { return chan_fallback_; }
     uint32_t chan_reverts() const { return chan_revert_; }
