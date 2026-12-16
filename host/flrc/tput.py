@@ -35,6 +35,7 @@ class Receiver:
         self.last = None
         self.t_first = self.t_last = None
         self.after_reboot = 0
+        self.dups = 0
         self.rebooted = False
 
     def take(self, d: bytes):
@@ -47,7 +48,10 @@ class Receiver:
             if seq > self.last + 1 and not self.rebooted:
                 self.gaps += seq - self.last - 1
             if seq <= self.last:
-                self.bad += 1          # out of order or duplicate
+                if self.rebooted:      # a restarted peer re-sends what it had not seen acked
+                    self.dups += 1
+                else:
+                    self.bad += 1      # out of order or duplicate
                 return
         self.last = seq
         self.sdus += 1
@@ -64,7 +68,10 @@ class Receiver:
 
 
 def run(dev, seconds, tx=False, rx=False, size=500, stall_at=None, stall_for=0, reboot_at=None,
-        stats_every=None, rate_kbps=None):
+        stats_every=None, rate_kbps=None, at_cmds=()):
+    """at_cmds: (seconds, command line) pairs sent to this board during the run; after
+    the first one the receiver tolerates gaps and duplicates like after a reboot."""
+    at_cmds = sorted(at_cmds)
     stop = time.time() + seconds
     t0 = time.time()
     sent = [0, 0]
@@ -120,6 +127,14 @@ def run(dev, seconds, tx=False, rx=False, size=500, stall_at=None, stall_for=0, 
             time.sleep(1.0)
             dev.reopen()
             rcv.rebooted = rebooted = True
+        while at_cmds and el >= at_cmds[0][0]:
+            _, line = at_cmds.pop(0)
+            try:
+                print(f"CMD t={el:.0f} {line}: {dev.command(line, timeout=2.0)}", flush=True)
+            except (TimeoutError, DeviceError) as e:
+                print(f"CMD t={el:.0f} {line}: error {e!r}", flush=True)
+            rcv.rebooted = True
+            rcv.after_reboot = 0
         if rx:
             d = dev.recv_sdu(timeout=0.2)
             if d is not None:
@@ -139,5 +154,5 @@ def run(dev, seconds, tx=False, rx=False, size=500, stall_at=None, stall_for=0, 
         # Over the whole requested duration: a stall cannot hide in this one.
         "rx_avg_kbps": round(rcv.bytes * 8 / seconds / 1000, 1),
         "gaps": rcv.gaps, "bad": rcv.bad, "last_seq": rcv.last if rcv.last is not None else -1,
-        "rx_after_reboot": rcv.after_reboot, "seconds": round(dt, 1),
+        "rx_after_reboot": rcv.after_reboot, "dups": rcv.dups, "seconds": round(dt, 1),
     }

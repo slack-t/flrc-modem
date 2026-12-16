@@ -118,3 +118,19 @@ void ArqRx::pump() {
         if (poff_ >= kDataPayload) free_segment();
     }
 }
+
+uint32_t ArqRx::restart() {
+    pump();
+    const SduSink real = sink_;
+    void* const real_ctx = ctx_;
+    const uint32_t delivered = stats_.sdu_delivered;
+    uint32_t dropped = 0;
+    sink_ = [](void* c, const uint8_t*, uint16_t) { ++*static_cast<uint32_t*>(c); return true; };
+    ctx_ = &dropped;
+    pump();
+    stats_.sdu_delivered = delivered;
+    sink_ = real;
+    ctx_ = real_ctx;
+    reset();
+    return dropped;
+}

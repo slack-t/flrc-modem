@@ -5,6 +5,7 @@
 #include <random>
 #include <vector>
 #include "link.h"
+#include "session.h"
 #include "sim_radio.h"
 
 void setUp() {}
@@ -287,12 +288,56 @@ static void long_run(double loss, double burst_start, uint32_t burst_len, uint32
 static void test_ten_minutes_clean_no_stall() { long_run(0, 0, 0, 21); }
 static void test_ten_minutes_lossy_no_stall() { long_run(0.01, 0.002, 8, 22); }
 
+
+// A local reconfiguration (power, role, rdv, rtest) rebuilds the Link. With the
+// same session id the peer never resets and both directions wedge; the rebuild
+// must announce itself with a fresh session.
+static void test_local_rebuild_resumes_both_ways() {
+    Sim s(0, 0, 0);
+    Source sa(5, 500), sb(6, 500);
+    s.run(5000000, &sa, &sb);
+    size_t a0 = s.na.got.size(), b0 = s.nb.got.size();
+    s.restart_b(next_session(0x2222, 0x2222));       // random draw equal to the old id
+    s.run(10000000, &sa, &sb);
+    printf("after rebuild: a->b +%zu, b->a +%zu\n", s.nb.got.size() - b0, s.na.got.size() - a0);
+    TEST_ASSERT_TRUE(s.nb.got.size() > b0 + 300);
+    TEST_ASSERT_TRUE(s.na.got.size() > a0 + 300);
+    TEST_ASSERT_TRUE(in_order_subsequence(s.na.got, sb.sent));
+}
+
+// When the peer restarts, data queued or in flight towards it is re-sent from the
+// new seq 0: at most the one record cut by the restart is lost (duplicates of
+// records the old peer delivered but had not yet acknowledged are allowed).
+static void test_peer_restart_keeps_queued_data() {
+    Sim s(0, 0, 0);
+    Source src(7, 500);
+    s.run(3000000, &src, nullptr);
+    s.restart_b(0x3333);
+    s.run(8000000, &src, nullptr);
+    std::vector<bool> seen(src.sent.size(), false);
+    size_t hi = 0;
+    for (auto& g : s.nb.got)
+        for (size_t i = 0; i < src.sent.size(); i++)
+            if (src.sent[i] == g) { seen[i] = true; if (i + 1 > hi) hi = i + 1; break; }
+    size_t missing = 0;
+    for (size_t i = 0; i < hi; i++) if (!seen[i]) missing++;
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("peer restart: delivered up to #%zu, missing %zu, counted %u\n", hi, missing,
+           (unsigned)st.sdu_drop_restart);
+    TEST_ASSERT_TRUE(hi > 1000);
+    TEST_ASSERT_TRUE(missing <= 1);
+    TEST_ASSERT_EQUAL(missing, st.sdu_drop_restart);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
     RUN_TEST(test_bidirectional_both_progress);
     RUN_TEST(test_5pct_burst_loss_exact_delivery);
     RUN_TEST(test_peer_restart_recovers);
+    RUN_TEST(test_local_rebuild_resumes_both_ways);
+    RUN_TEST(test_peer_restart_keeps_queued_data);
     RUN_TEST(test_receiver_host_stall_no_loss);
     RUN_TEST(test_burst_us_matches_packets_sent);
     RUN_TEST(test_idle_beacon_rate);

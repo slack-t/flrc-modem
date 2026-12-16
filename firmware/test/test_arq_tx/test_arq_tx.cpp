@@ -249,6 +249,24 @@ static void test_stream_slot_reused_after_full() {
     TEST_ASSERT_EQUAL(ArqTx::kSegments, s.h.seq);
 }
 
+
+static void test_queued_sdus_counts_until_acked() {
+    ArqTx tx;
+    auto a = bytes(200, 1), b = bytes(10, 2), c = bytes(400, 3);
+    TEST_ASSERT_TRUE(tx.push_sdu(a.data(), 200));
+    TEST_ASSERT_TRUE(tx.push_sdu(b.data(), 10));
+    TEST_ASSERT_TRUE(tx.push_sdu(c.data(), 400));
+    TEST_ASSERT_EQUAL(3, tx.queued_sdus());
+    Sent s;
+    int n = 0;
+    while (next(tx, s)) n++;
+    TEST_ASSERT_EQUAL(3, tx.queued_sdus());           // in flight
+    ack_upto(tx, 2, 1);                               // a and b done, c's head acked
+    TEST_ASSERT_EQUAL(1, tx.queued_sdus());
+    ack_upto(tx, (uint16_t)n, 1);
+    TEST_ASSERT_EQUAL(0, tx.queued_sdus());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_push_rejects_0_and_2049);
@@ -266,5 +284,6 @@ int main() {
     RUN_TEST(test_length_field_never_straddles_segment);
     RUN_TEST(test_peer_stalled_freezes_abandon_and_new_data);
     RUN_TEST(test_stream_slot_reused_after_full);
+    RUN_TEST(test_queued_sdus_counts_until_acked);
     return UNITY_END();
 }

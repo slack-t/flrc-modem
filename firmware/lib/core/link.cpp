@@ -107,10 +107,11 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
     mac_.on_control(c, p.t_us);
     if (mac_.peer_session_changed()) {
         // The peer restarted: its ARQ state is gone, so ours must start over too.
-        // Data in flight or queued towards it is dropped (counted by peer_restart).
+        // Complete records from it are delivered or counted; everything towards it
+        // that it had not acknowledged is sent again from seq 0.
         peer_restart_++;
-        rx_.reset();
-        tx_.reset(0);
+        sdu_drop_restart_ += rx_.restart();
+        sdu_drop_restart_ += tx_.rebase(0);
     }
     peer_expected_ = 1 + c.burst_us / mac_.timing().data_pkt_us;
     peer_got_ = 1;
@@ -231,6 +232,7 @@ void Link::fill_stats(Stats& s) const {
     s.sdu_crc_fail = r.sdu_crc_fail;
     s.resync = r.resync;
     s.peer_restart = peer_restart_;
+    s.sdu_drop_restart = sdu_drop_restart_;
     s.sync_loss = mac_.sync_losses();
     s.bursts_tx = bursts_;
     s.ctrl_rx = ctrl_rx_;
@@ -252,4 +254,8 @@ size_t Link::format_state(char* out, size_t cap) const {
                      tx_.queue_pkts(), rx_.stalled() ? 1 : 0, mac_.frame(), freq_,
                      chan_.loss_permille());
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+}
+
+uint32_t Link::shutdown() {
+    return rx_.restart() + tx_.queued_sdus();
 }

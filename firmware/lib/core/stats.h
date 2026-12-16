@@ -31,6 +31,8 @@
     X(sdu_crc_fail)       \
     X(resync)             \
     X(peer_restart)       \
+    X(sdu_drop_restart)   \
+    X(sdu_drop_reconfig)  \
     X(sync_loss)          \
     X(bursts_tx)          \
     X(ctrl_rx)            \

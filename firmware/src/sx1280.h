@@ -19,6 +19,8 @@ public:
     const RadioConfig& config() const { return cfg_; }
     uint8_t status();
     // Test hook: the chip forgets its configuration (as after a silent reset).
+    // New TX power on the running radio (standby, SetTxParams, back to RX); kept by recover().
+    void set_power(int8_t dbm);
     void inject_chip_reset() { hw_reset(); }
 
 private:

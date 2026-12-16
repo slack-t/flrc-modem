@@ -24,6 +24,9 @@ public:
     void on_radio_event(int64_t now_us);   // drains read_rx
     void on_tick(int64_t now_us);
     int64_t next_deadline_us() const { return mac_.next_deadline_us(); }
+    // Before the Link is destroyed: delivers complete received records the sink
+    // takes and returns the SDUs that will be lost (the rest, plus everything queued).
+    uint32_t shutdown();
     void fill_stats(Stats& s) const;
     // Non-counter state as "key=value ..." for STATS replies.
     size_t format_state(char* out, size_t cap) const;
@@ -72,5 +75,6 @@ private:
     uint16_t prev_freq_ = 0;
     uint32_t revert_sync_losses_ = 0;
     uint32_t chan_switch_ = 0, chan_fallback_ = 0, chan_revert_ = 0;
+    uint32_t sdu_drop_restart_ = 0;
     uint32_t peer_restart_ = 0, ctrl_rx_ = 0, data_rx_ = 0, pkt_unknown_ = 0, peer_lost_ = 0;
 };

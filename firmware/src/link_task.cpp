@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "esp_mac.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -12,6 +13,7 @@
 #include "freertos/task.h"
 #include "host_task.h"
 #include "link.h"
+#include "session.h"
 #include "radio_test.h"
 #include "sx1280.h"
 
@@ -21,6 +23,7 @@ Link* s_link;
 Settings s_set;            // live settings (applied on restart of the link)
 std::atomic<bool> s_restart{false};
 uint16_t s_session;
+std::atomic<bool> s_power_pending{false};
 uint32_t s_mac_lo;
 SemaphoreHandle_t s_state_mutex;
 char s_state[256];
@@ -46,6 +49,12 @@ bool egress_sink(void*, const uint8_t* d, uint16_t n) {
 int64_t clock_now(void*) { return esp_timer_get_time(); }
 
 void build_link() {
+    if (s_link) {
+        // A rebuilt Link starts its ARQ at seq 0: tell the peer with a new session
+        // id so it resets too (same id would wedge both directions).
+        g_stats.sdu_drop_reconfig += s_link->shutdown();
+        s_session = next_session(s_session, esp_random());
+    }
     delete s_link;
     RadioConfig rc;
     rc.freq_mhz = s_set.rdv_mhz;
@@ -119,6 +128,7 @@ void link_task(void*) {
     for (;;) {
         if (rtest_poll(s_radio)) s_restart = true;   // raw tests leave the radio in another state
         if (s_restart.exchange(false)) build_link();
+        if (s_power_pending.exchange(false)) s_radio.set_power(s_set.power_dbm);
         // Feed host SDUs while the send stream has room for them.
         if (!host_loop_mode()) {
             Sdu* s;
@@ -160,7 +170,7 @@ void cmd_power(int argc, char** argv, char* reply, size_t cap) {
     int p = argc == 2 ? atoi(argv[1]) : 99;
     if (p < -18 || p > 13) { snprintf(reply, cap, "ERR usage: power -18..13"); return; }
     s_set.power_dbm = (int8_t)p;
-    s_restart = true;
+    s_power_pending = true;                    // applied in place: no link rebuild
     snprintf(reply, cap, "OK power=%d", p);
 }
 

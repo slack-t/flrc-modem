@@ -1,4 +1,5 @@
 #include "arq_tx.h"
+#include <algorithm>
 #include <cstring>
 #include "crc32.h"
 
@@ -45,6 +46,7 @@ bool ArqTx::push_sdu(const uint8_t* d, uint16_t n) {
     if (woff_ == kDataPayload - 1) put_byte(0);      // keep len from straddling segments
     ensure_open();
     if (seg(wseg_).first_rec == kSduOffNone) seg(wseg_).first_rec = (uint8_t)woff_;
+    seg(wseg_).rec_starts++;
     const uint32_t c = crc32(d, n);
     put_byte((uint8_t)n);
     put_byte((uint8_t)(n >> 8));
@@ -135,4 +137,38 @@ uint16_t ArqTx::queue_pkts() const {
     }
     n += (wseg_ - next_new_) + (woff_ ? 1 : 0);
     return (uint16_t)(n > 0xFFFF ? 0xFFFF : n);
+}
+
+// Byte 0 of the base segment continues a record that started in an acked segment.
+bool ArqTx::base_is_orphan_tail() const {
+    if (base_ == wseg_ && woff_ == 0) return false;          // buffer empty
+    if (base_ == wseg_ && !wopen_) return false;
+    return segs_[base_ % kSegments].first_rec != 0;
+}
+
+uint32_t ArqTx::queued_sdus() const {
+    uint32_t n = base_is_orphan_tail() ? 1 : 0;
+    for (uint32_t k = base_; k != wseg_; k++) n += segs_[k % kSegments].rec_starts;
+    if (wopen_) n += segs_[wseg_ % kSegments].rec_starts;
+    return n;
+}
+
+uint32_t ArqTx::rebase(uint16_t first_seq) {
+    const uint32_t lost = base_is_orphan_tail() ? 1 : 0;
+    // Rotate the ring so the slot of base_ becomes the slot of first_seq; bytes and
+    // record offsets stay, only the sequence numbers change.
+    const uint32_t r = (base_ - first_seq) % kSegments;
+    std::rotate(segs_, segs_ + r, segs_ + kSegments);
+    std::rotate(buf_, buf_ + r * kDataPayload, buf_ + sizeof buf_);
+    wseg_ = first_seq + (wseg_ - base_);
+    base_ = next_new_ = first_seq;
+    for (uint32_t k = base_; k != wseg_ + 1; k++) {
+        Seg& s = seg(k);
+        s.tx_count = 0;
+        s.acked = s.needs_retx = false;
+        s.last_tx_frame = 0;
+        s.first_tx_us = 0;
+    }
+    peer_stalled_ = false;
+    return lost;
 }

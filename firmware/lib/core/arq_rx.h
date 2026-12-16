@@ -24,6 +24,9 @@ public:
     // Fewer free slots than a full window: the sender must stop sending new data.
     bool stalled() const { return (ack_ - deliver_) + kWindow > kSlots; }
     void reset();
+    // Peer restarted: hand complete records to the sink while it takes them, count
+    // the rest (returned), then start over at seq 0.
+    uint32_t restart();
     const ArqRxStats& stats() const { return stats_; }
 
 private:

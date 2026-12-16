@@ -224,6 +224,14 @@ void Sx1280::recover() {
     in_recover_ = false;
 }
 
+void Sx1280::set_power(int8_t dbm) {
+    cfg_.power_dbm = dbm;
+    cmd1(OP_SET_STANDBY, 0x00);
+    const uint8_t tp[2] = {(uint8_t)(dbm + 18), 0x00 /* 2 us ramp */};
+    cmd(OP_SET_TX_PARAMS, tp, 2);
+    start_rx();
+}
+
 void Sx1280::set_freq(uint16_t mhz) {
     cfg_.freq_mhz = mhz;
     const uint32_t f = (uint32_t)((uint64_t)mhz * 1000000ULL * 262144ULL / 52000000ULL);

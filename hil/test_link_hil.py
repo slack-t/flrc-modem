@@ -79,6 +79,24 @@ def test_reset_peer_mid_transfer():
     print("\nTX", tx, "\nRX", rx)
     assert int(rx["bad"]) == 0
     assert int(rx["rx_after_reboot"]) > 1000          # traffic resumed after the reset
+    # Queued and in-flight data towards the restarted board is re-sent (dups allowed).
+    st = stats("local")
+    assert int(st["peer_restart"]) >= 1
+    assert int(st["sdu_crc_fail"]) == 0
+
+
+def test_reconfigure_mid_transfer():
+    """Power change (in place) and an rdv change (Link rebuild, new session) on the
+    receiving board while data flows: traffic must continue after both."""
+    orig = stats("pi")
+    try:
+        tx, rx = tput(["--rx", "--at-cmd", "10:power 0", "--at-cmd", f"20:rdv {orig['rdv']}"],
+                      ["--tx", "--size", "500"], 40)
+    finally:
+        run("pi", ["power", orig["power"]], stdout=subprocess.DEVNULL)
+    print("\nTX", tx, "\nRX", rx)
+    assert int(rx["bad"]) == 0
+    assert int(rx["rx_after_reboot"]) * 500 * 8 / 15 / 1000 >= 300   # flowing after the rebuild
     st = stats("local")
     assert int(st["peer_restart"]) >= 1
     assert int(st["sdu_crc_fail"]) == 0

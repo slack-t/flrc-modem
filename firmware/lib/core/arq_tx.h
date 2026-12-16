@@ -30,6 +30,11 @@ public:
     uint16_t discard_to() const { return (uint16_t)base_; }
     uint16_t queue_pkts() const;
     void reset(uint16_t first_seq);
+    // Peer restarted: renumber everything not yet acknowledged from first_seq and
+    // send it again. Returns the SDUs lost (a record whose head was acknowledged).
+    uint32_t rebase(uint16_t first_seq);
+    // SDUs with bytes still in the buffer (queued, in flight or partly acked).
+    uint32_t queued_sdus() const;
     const ArqTxStats& stats() const { return stats_; }
 
 private:
@@ -37,6 +42,7 @@ private:
         uint8_t tx_count;
         bool acked, needs_retx;
         uint8_t first_rec;
+        uint8_t rec_starts;   // records whose len field is in this segment
         uint32_t last_tx_frame;
         int64_t first_tx_us;
     };
@@ -45,6 +51,7 @@ private:
     void open_segment(uint32_t k);
     void ensure_open();
     void advance_base();
+    bool base_is_orphan_tail() const;
     void emit(uint32_t k, uint8_t* out);
 
     uint8_t buf_[kSegments * kDataPayload];

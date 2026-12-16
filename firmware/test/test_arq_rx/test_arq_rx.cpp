@@ -192,6 +192,69 @@ static void test_peer_session_change_resets_rx() {
     TEST_ASSERT_TRUE(sink.got == sdus2);          // nothing from before the reset
 }
 
+
+// Peer restart, sender side: everything not yet acknowledged is renumbered from
+// seq 0 and reaches a fresh receiver; only a record whose head was already
+// acknowledged (its tail orphaned at the new seq 0) is lost, and it is counted.
+static void test_rebase_resends_unacked_sdus_to_fresh_receiver() {
+    ArqTx tx;
+    auto sdus = some_sdus(12);                       // ~3 KB, ~26 segments
+    auto pk = segments(tx, sdus);
+    TEST_ASSERT_TRUE(pk.size() > 10);
+    // Old receiver acknowledged the first 5 segments, then the peer restarted.
+    uint8_t sack[16] = {};
+    tx.on_ack(5, sack, 1);
+    auto more = sdu(300, 99);
+    TEST_ASSERT_TRUE(tx.push_sdu(more.data(), (uint16_t)more.size()));   // queued, never sent
+    uint32_t lost = tx.rebase(0);
+    Sink sink; ArqRx rx(Sink::cb, &sink);
+    uint8_t raw[kDataLen];
+    std::vector<Pkt> again;
+    while (tx.next_packet(0, 10, raw)) {
+        Pkt p; const uint8_t* pl;
+        TEST_ASSERT_TRUE(decode_data(raw, kDataLen, p.h, &pl));
+        memcpy(p.payload, pl, kDataPayload);
+        again.push_back(p);
+    }
+    TEST_ASSERT_FALSE(again.empty());
+    TEST_ASSERT_EQUAL(0, again.front().h.seq);
+    for (auto& p : again) feed(rx, p);
+    rx.pump();
+    // Which SDUs were fully inside the 5 acked segments? Their bytes end before 5*123.
+    size_t off = 0, acked_whole = 0, cut = 0;
+    for (auto& s : sdus) {
+        size_t end = off + 2 + s.size() + 4;
+        if (end <= 5 * kDataPayload) acked_whole++;
+        else if (off < 5 * kDataPayload) cut++;
+        off = end;
+    }
+    TEST_ASSERT_EQUAL(cut, lost);
+    std::vector<std::vector<uint8_t>> want(sdus.begin() + acked_whole + cut, sdus.end());
+    want.push_back(more);
+    TEST_ASSERT_TRUE(sink.got == want);
+}
+
+// Peer restart, receiver side: complete, verified records the host has not taken
+// yet are delivered if it takes them now, otherwise counted; never silently lost.
+static void test_restart_counts_undelivered_complete_records() {
+    ArqTx tx; Sink sink; ArqRx rx(Sink::cb, &sink);
+    auto sdus = some_sdus(6);
+    for (auto& p : segments(tx, sdus)) feed(rx, p);
+    sink.accept = false;                             // host stalled
+    rx.pump();
+    TEST_ASSERT_EQUAL(6, rx.restart());
+    TEST_ASSERT_EQUAL(0, (int)sink.got.size());
+    // Fresh state afterwards: seq 0 is expected again.
+    uint16_t ack; uint8_t sk[16];
+    rx.fill_ack(ack, sk);
+    TEST_ASSERT_EQUAL(0, ack);
+    // With a willing host, restart() delivers first and drops nothing.
+    ArqTx tx2; Sink s2; ArqRx rx2(Sink::cb, &s2);
+    for (auto& p : segments(tx2, sdus)) feed(rx2, p);
+    TEST_ASSERT_EQUAL(0, rx2.restart());
+    TEST_ASSERT_TRUE(s2.got == sdus);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_in_order_delivery);
@@ -204,5 +267,7 @@ int main() {
     RUN_TEST(test_sack_bitmap_bits);
     RUN_TEST(test_out_of_window_rejected);
     RUN_TEST(test_peer_session_change_resets_rx);
+    RUN_TEST(test_rebase_resends_unacked_sdus_to_fresh_receiver);
+    RUN_TEST(test_restart_counts_undelivered_complete_records);
     return UNITY_END();
 }

@@ -32,6 +32,8 @@ def main(argv=None):
     t.add_argument("--reboot-at", type=float)
     t.add_argument("--stats-every", type=float, help="print device STATS every N seconds")
     t.add_argument("--rate-kbps", type=float, help="limit the sending rate")
+    t.add_argument("--at-cmd", action="append", default=[], metavar="SECONDS:COMMAND",
+                   help="send a command to this board during the run (repeatable)")
     a = ap.parse_args(argv)
 
     with Device(a.port) as dev:
@@ -51,7 +53,8 @@ def main(argv=None):
             if not 8 <= a.size <= 2048:
                 ap.error("--size must be 8..2048")
             r = tput.run(dev, a.seconds, tx=a.tx, rx=a.rx, size=a.size, stall_at=a.stall_at, stats_every=a.stats_every, rate_kbps=a.rate_kbps,
-                         stall_for=a.stall_for, reboot_at=a.reboot_at)
+                         stall_for=a.stall_for, reboot_at=a.reboot_at,
+                         at_cmds=[(float(s.split(":", 1)[0]), s.split(":", 1)[1]) for s in a.at_cmd])
             print("TPUT " + " ".join(f"{k}={v}" for k, v in r.items()), flush=True)
         elif a.action == "cmd":
             line = dev.command(a.line, timeout=a.timeout)
