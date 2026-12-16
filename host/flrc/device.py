@@ -1,0 +1,189 @@
+"""FLRC modem device over HostLink (USB-Serial-JTAG)."""
+import queue
+import struct
+import threading
+import time
+
+import serial
+
+from . import hostlink as hl
+
+
+class DeviceError(Exception):
+    pass
+
+
+class Device:
+    def __init__(self, port: str):
+        self.port = port
+        self.ser = None
+        self._reader = None
+        self._stop = threading.Event()
+        self._cv = threading.Condition()
+        self._credits = 0
+        self._hello = None
+        self._rx = queue.Queue()
+        self._resp = queue.Queue()
+        self._stats = queue.Queue()
+        self._cmd_lock = threading.Lock()
+        self._tx_lock = threading.Lock()
+        self._seq = 0
+        self.logs = []
+        self.error = None
+        self.decoder = hl.Decoder()
+
+    # -- lifecycle -------------------------------------------------------
+    def open(self):
+        s = serial.Serial()
+        s.port = self.port
+        s.baudrate = 115200
+        s.timeout = 0.05
+        # Linux raises DTR and RTS on open. RTS=1 with DTR=0 is the USB-JTAG
+        # reset signal, so drop RTS first (DTR stays high), then DTR.
+        s.dtr = True
+        s.rts = False
+        s.open()
+        s.dtr = False
+        self.ser = s
+        self.error = None
+        self.decoder = hl.Decoder()
+        self._stop.clear()
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
+        self.write_raw(b"\x00")  # close any partial frame the device holds
+        self.hello()
+        return self
+
+    def close(self):
+        self._stop.set()
+        if self._reader:
+            self._reader.join(1)
+        if self.ser:
+            self.ser.close()
+        self.ser = None
+
+    def __enter__(self):
+        return self.open()
+
+    def __exit__(self, *exc):
+        self.close()
+
+    # -- reader ----------------------------------------------------------
+    def _read_loop(self):
+        while not self._stop.is_set():
+            try:
+                data = self.ser.read(65536)
+            except (serial.SerialException, OSError, TypeError) as e:
+                self.error = e
+                with self._cv:
+                    self._cv.notify_all()
+                return
+            if not data:
+                continue
+            for ftype, _seq, payload in self.decoder.feed(data):
+                self._dispatch(ftype, payload)
+
+    def _dispatch(self, ftype, payload):
+        if ftype == hl.DATA:
+            self._rx.put(payload)
+        elif ftype == hl.CREDIT:
+            (n,) = struct.unpack("<H", payload[:2])
+            with self._cv:
+                self._credits += n
+                self._cv.notify_all()
+        elif ftype == hl.HELLO:
+            info = dict(kv.split("=", 1) for kv in payload.decode().split() if "=" in kv)
+            with self._cv:
+                self._credits = int(info.get("credits", 0))
+                self._hello = info
+                self._cv.notify_all()
+        elif ftype == hl.RESP:
+            self._resp.put(payload.decode(errors="replace"))
+        elif ftype == hl.STATS:
+            self._stats.put(payload.decode(errors="replace"))
+        elif ftype == hl.LOG:
+            self.logs.append(payload.decode(errors="replace"))
+
+    # -- frames ----------------------------------------------------------
+    def write_raw(self, data: bytes):
+        if self.error:
+            raise DeviceError(self.error)
+        with self._tx_lock:
+            self.ser.write(data)
+
+    def _send(self, ftype, payload):
+        with self._tx_lock:
+            self._seq = (self._seq + 1) & 0xFF
+            frame = hl.encode(ftype, self._seq, payload)
+        self.write_raw(frame)
+
+    def hello(self, timeout=3.0) -> dict:
+        with self._cmd_lock:
+            with self._cv:
+                self._hello = None
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                self._send(hl.CMD, b"hello")
+                with self._cv:
+                    self._cv.wait_for(lambda: self._hello is not None or self.error, 0.5)
+                    if self.error:
+                        raise DeviceError(self.error)
+                    if self._hello is not None:
+                        return dict(self._hello)
+        raise TimeoutError("no HELLO from device")
+
+    def command(self, line: str, timeout=2.0) -> str:
+        with self._cmd_lock:
+            while not self._resp.empty():
+                self._resp.get_nowait()
+            self._send(hl.CMD, line.encode())
+            try:
+                return self._resp.get(timeout=timeout)
+            except queue.Empty:
+                raise TimeoutError(f"no reply to {line!r}") from None
+
+    def next_resp(self, timeout=2.0):
+        """Next unsolicited RESP line (e.g. asynchronous test results), or None."""
+        try:
+            return self._resp.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    def stats(self, timeout=2.0) -> dict:
+        with self._cmd_lock:
+            while not self._stats.empty():
+                self._stats.get_nowait()
+            self._send(hl.CMD, b"stats")
+            try:
+                text = self._stats.get(timeout=timeout)
+            except queue.Empty:
+                raise TimeoutError("no STATS reply") from None
+        out = {}
+        for kv in text.split():
+            k, _, v = kv.partition("=")
+            try:
+                out[k] = int(v)
+            except ValueError:
+                out[k] = v
+        return out
+
+    def send_sdu(self, data: bytes, timeout=5.0) -> None:
+        if not 1 <= len(data) <= hl.MAX_PAYLOAD:
+            raise ValueError("SDU must be 1..2048 bytes")
+        with self._cv:
+            if not self._cv.wait_for(lambda: self._credits > 0 or self.error, timeout):
+                raise TimeoutError("no credit from device")
+            if self.error:
+                raise DeviceError(self.error)
+            self._credits -= 1
+        self._send(hl.DATA, data)
+
+    def recv_sdu(self, timeout=None):
+        try:
+            return self._rx.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    @property
+    def credits(self):
+        return self._credits

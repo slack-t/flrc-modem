@@ -1,0 +1,39 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+
+// Every counter is a uint32_t named exactly as its STATS key. Each counter is
+// written by one task only; 32-bit aligned reads are atomic on the ESP32-S3.
+#define STATS_COUNTERS(X) \
+    X(hl_bad)             \
+    X(hl_rx_frames)       \
+    X(hl_tx_frames)       \
+    X(ingress_overrun)    \
+    X(sdu_rejected_len)   \
+    X(cmd_overrun)        \
+    X(credit_grants)
+
+struct Stats {
+#define X(name) uint32_t name;
+    STATS_COUNTERS(X)
+#undef X
+};
+
+// Writes "key=value key=value ..." (no trailing space). Always NUL-terminates
+// when cap > 0; returns the string length.
+inline size_t stats_format(const Stats& s, char* out, size_t cap) {
+    if (cap == 0) return 0;
+    size_t n = 0;
+    out[0] = 0;
+#define X(name)                                                                    \
+    if (n < cap) {                                                                 \
+        int w = snprintf(out + n, cap - n, "%s" #name "=%lu", n ? " " : "",        \
+                         (unsigned long)s.name);                                   \
+        if (w < 0 || (size_t)w >= cap - n) { out[n] = 0; return n; }               \
+        n += (size_t)w;                                                            \
+    }
+    STATS_COUNTERS(X)
+#undef X
+    return n;
+}

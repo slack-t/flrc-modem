@@ -1,7 +1,8 @@
-#include <cstdio>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+#include "esp_random.h"
+#include "host_task.h"
 
 extern "C" void app_main(void) {
-    printf("READY\n");
+    host_start();
+    host_set_identity("auto", (uint16_t)esp_random());
+    host_sendf(FrameType::LOG, "READY fw=" FW_VERSION);
 }

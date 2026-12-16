@@ -54,6 +54,7 @@ static void test_cobs_decode_rejects_overflow() {
 
 
 void run_hostlink_tests();
+void run_stats_tests();
 
 int main() {
     UNITY_BEGIN();
@@ -64,5 +65,6 @@ int main() {
     RUN_TEST(test_cobs_decode_rejects_embedded_zero);
     RUN_TEST(test_cobs_decode_rejects_overflow);
     run_hostlink_tests();
+    run_stats_tests();
     return UNITY_END();
 }
