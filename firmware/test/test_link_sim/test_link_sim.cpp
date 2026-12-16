@@ -1,0 +1,192 @@
+#include <unity.h>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <random>
+#include <vector>
+#include "link.h"
+#include "sim_radio.h"
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+struct Node {
+    std::vector<std::vector<uint8_t>> got;
+    uint64_t got_bytes = 0;
+    int64_t refuse_until = 0;
+    SimAir* air = nullptr;
+    static bool sink(void* c, const uint8_t* d, uint16_t n) {
+        auto* s = static_cast<Node*>(c);
+        if (s->air->now() < s->refuse_until) return false;
+        s->got.emplace_back(d, d + n);
+        s->got_bytes += n;
+        return true;
+    }
+};
+
+struct Source {
+    std::mt19937 rng;
+    size_t sdu_len;   // 0 = random 1..2048
+    std::vector<std::vector<uint8_t>> sent;
+    std::vector<uint8_t> pending;
+    explicit Source(uint32_t seed, size_t len) : rng(seed), sdu_len(len) {}
+    void feed(Link& l) {
+        for (;;) {
+            if (pending.empty()) {
+                pending.resize(sdu_len ? sdu_len : 1 + rng() % 2048);
+                for (auto& b : pending) b = (uint8_t)rng();
+            }
+            if (!l.submit_sdu(pending.data(), (uint16_t)pending.size())) return;
+            sent.push_back(pending);
+            pending.clear();
+        }
+    }
+};
+
+int64_t clock_fn(void* air) { return static_cast<SimAir*>(air)->now(); }
+
+struct Sim {
+    SimAir air;
+    Node na, nb;
+    std::unique_ptr<Link> a, b;
+    Sim(double loss, double burst_start, uint32_t burst_len)
+        : air(ChannelSim(1, loss, burst_start, burst_len, 0),
+              ChannelSim(2, loss, burst_start, burst_len, 0), MacTiming{}) {
+        na.air = nb.air = &air;
+        a.reset(new Link(air.radio(0), Role::MASTER, 10, 0x1111, Node::sink, &na));
+        b.reset(new Link(air.radio(1), Role::SLAVE, 20, 0x2222, Node::sink, &nb));
+        a->set_clock(clock_fn, &air);
+        b->set_clock(clock_fn, &air);
+    }
+    void restart_b(uint16_t session) {
+        air.radio(1).flush();
+        b.reset(new Link(air.radio(1), Role::SLAVE, 20, session, Node::sink, &nb));
+        b->set_clock(clock_fn, &air);
+    }
+    // Runs until virtual time `until`, feeding the sources each step.
+    void run(int64_t until, Source* sa, Source* sb) {
+        Link* links[2] = {a.get(), b.get()};
+        while (air.now() < until) {
+            if (sa) sa->feed(*a);
+            if (sb) sb->feed(*b);
+            int64_t t = until;
+            for (int i = 0; i < 2; i++) {
+                if (links[i]->next_deadline_us() < t) t = links[i]->next_deadline_us();
+                if (air.radio(i).next_arrival() < t) t = air.radio(i).next_arrival();
+            }
+            air.advance_to(t);
+            for (int i = 0; i < 2; i++)
+                if (air.radio(i).next_arrival() <= air.now()) links[i]->on_radio_event(air.now());
+            for (int i = 0; i < 2; i++)
+                if (links[i]->next_deadline_us() <= air.now()) links[i]->on_tick(air.now());
+            links[0] = a.get();
+            links[1] = b.get();
+        }
+    }
+};
+
+bool in_order_subsequence(const std::vector<std::vector<uint8_t>>& got,
+                          const std::vector<std::vector<uint8_t>>& sent) {
+    size_t j = 0;
+    for (auto& g : got) {
+        while (j < sent.size() && sent[j] != g) j++;
+        if (j == sent.size()) return false;
+        j++;
+    }
+    return true;
+}
+
+bool exact_prefix(const std::vector<std::vector<uint8_t>>& got,
+                  const std::vector<std::vector<uint8_t>>& sent) {
+    if (got.size() > sent.size()) return false;
+    for (size_t i = 0; i < got.size(); i++) if (got[i] != sent[i]) return false;
+    return true;
+}
+
+double kbps(uint64_t bytes, int64_t us) { return bytes * 8.0 * 1000.0 / (double)us; }
+}  // namespace
+
+static void test_one_way_goodput_at_least_500kbps() {
+    Sim s(0, 0, 0);
+    Source src(1, 500);
+    s.run(10000000, &src, nullptr);
+    double k = kbps(s.nb.got_bytes, 10000000);
+    printf("one-way goodput %.0f kbps\n", k);
+    TEST_ASSERT_TRUE(k >= 500);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_bidirectional_both_progress() {
+    Sim s(0, 0, 0);
+    Source sa(1, 500), sb(2, 500);
+    s.run(10000000, &sa, &sb);
+    double ka = kbps(s.nb.got_bytes, 10000000), kb = kbps(s.na.got_bytes, 10000000);
+    printf("bidirectional a->b %.0f kbps, b->a %.0f kbps\n", ka, kb);
+    TEST_ASSERT_TRUE(ka >= 200);
+    TEST_ASSERT_TRUE(kb >= 200);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, sa.sent));
+    TEST_ASSERT_TRUE(exact_prefix(s.na.got, sb.sent));
+}
+
+static void test_5pct_burst_loss_exact_delivery() {
+    Sim s(0, 0.005, 10);
+    Source src(3, 0);
+    s.run(10000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("burst loss: delivered %zu SDUs, retx %u, abandoned %u\n", s.nb.got.size(),
+           (unsigned)st.tx_retx, (unsigned)st.abandoned);
+    TEST_ASSERT_TRUE(kbps(s.nb.got_bytes, 10000000) >= 400);   // random 1..2048 B SDUs
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_peer_restart_recovers() {
+    Sim s(0, 0, 0);
+    Source src(4, 500);
+    s.run(3000000, &src, nullptr);
+    size_t before = s.nb.got.size();
+    TEST_ASSERT_TRUE(before > 100);
+    s.restart_b(0x3333);
+    s.run(8000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    TEST_ASSERT_EQUAL(1, st.peer_restart);
+    TEST_ASSERT_TRUE(s.nb.got.size() > before + 500);       // transfer resumed
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+}
+
+static void test_receiver_host_stall_no_loss() {
+    Sim s(0.01, 0, 0);
+    Source src(5, 0);
+    s.nb.refuse_until = 4000000;                              // host stalls 1..4 s
+    s.run(1000000, &src, nullptr);
+    s.run(10000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(s.nb.got_bytes > 300000);                  // ~6 s of transfer after the stall
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_burst_us_matches_packets_sent() {
+    // With a short queue the control packet must announce the real burst length.
+    Sim s(0, 0, 0);
+    uint8_t d[200] = {1};
+    s.a->submit_sdu(d, sizeof d);                             // 2 segments
+    s.run(200000, nullptr, nullptr);
+    TEST_ASSERT_EQUAL(1, s.nb.got.size());
+    TEST_ASSERT_TRUE(s.air.radio(0).max_burst_mismatch_us() == 0);
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_one_way_goodput_at_least_500kbps);
+    RUN_TEST(test_bidirectional_both_progress);
+    RUN_TEST(test_5pct_burst_loss_exact_delivery);
+    RUN_TEST(test_peer_restart_recovers);
+    RUN_TEST(test_receiver_host_stall_no_loss);
+    RUN_TEST(test_burst_us_matches_packets_sent);
+    return UNITY_END();
+}

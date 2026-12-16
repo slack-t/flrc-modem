@@ -17,7 +17,24 @@
     X(radio_rx)           \
     X(radio_crc)          \
     X(radio_reset)        \
-    X(radio_busy_to)
+    X(radio_busy_to)      \
+    X(tx_new)             \
+    X(tx_retx)            \
+    X(abandoned)          \
+    X(link_rejected_len)  \
+    X(rx_seg)             \
+    X(rx_dup)             \
+    X(rx_out_of_window)   \
+    X(sdu_delivered)      \
+    X(sdu_crc_fail)       \
+    X(resync)             \
+    X(peer_restart)       \
+    X(sync_loss)          \
+    X(bursts_tx)          \
+    X(ctrl_rx)            \
+    X(data_rx)            \
+    X(pkt_unknown)        \
+    X(peer_lost_pkts)
 
 struct Stats {
 #define X(name) uint32_t name;
