@@ -17,7 +17,7 @@ import time
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from run import PI, PI_PORT, PORT  # noqa: E402
+from run import PI, PI_PORT, PORT, run  # noqa: E402
 
 pytestmark = pytest.mark.hil
 
@@ -67,6 +67,33 @@ def prepare_pi():
     return cfg
 
 
+def board_stats(tag):
+    """Prints both boards' STATS (taken while no rnsd holds the port)."""
+    for side in ("local", "pi"):
+        r = run(side, ["stats"], capture_output=True, text=True, timeout=30)
+        print(f"STATS {tag} {side}: {(r.stdout + r.stderr).strip()}")
+
+
+def pkt_summary(name, log_text):
+    """Interface packet counts from an rnsd log (one 'pkt tx|rx' line per packet)."""
+    tx = len(re.findall(r" pkt tx \d+ B ", log_text))
+    rx = len(re.findall(r" pkt rx \d+ B ", log_text))
+    drops = re.findall(r"packets dropped so far|packet dropped|send failed", log_text)
+    print(f"{name} interface: tx_pkts={tx} rx_pkts={rx} drop_lines={len(drops)}")
+
+
+def keep_logs(tmp_path):
+    """Copies both rnsd logs to hil/results/ so a failed transfer can be traced packet
+    by packet (the same digest appears in the sender's tx and the receiver's rx line)."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = ROOT / "hil" / "results"
+    shutil.copy(tmp_path / "rnsd.log", out / f"rns-fail-{stamp}-laptop.log")
+    subprocess.run(["scp", "-q", f"{PI}:flrc-modem/rnsd.log", str(out / f"rns-fail-{stamp}-pi.log")])
+    subprocess.run(["scp", "-q", f"{PI}:flrc-modem/rncp_rx.log",
+                    str(out / f"rns-fail-{stamp}-pi-rncp.log")])
+    print(f"rnsd logs kept as hil/results/rns-fail-{stamp}-*.log")
+
+
 def rncp_transfer(tmp_path, size):
     """Sends `size` random bytes laptop -> Pi with rncp; returns (hash_ok, kB/s)."""
     payload = os.urandom(size)
@@ -76,6 +103,8 @@ def rncp_transfer(tmp_path, size):
 
     cfg = prepare_local(tmp_path)
     pcfg = prepare_pi()
+    board_stats("before")
+    ok = False
     env = dict(os.environ, PYTHONPATH=str(ROOT / "host"), PYTHONUNBUFFERED="1")
     lap_log = open(tmp_path / "rnsd.log", "w")
     lap = subprocess.Popen([str(VENV_BIN / "rnsd"), "--config", str(cfg), "-v"], env=env,
@@ -122,12 +151,19 @@ def rncp_transfer(tmp_path, size):
         print(f"\nrncp {size / 1e6:.0f} MB in {elapsed:.1f} s = {rate:.1f} kB/s, "
               f"hash match {got == want}")
         listener.terminate()
-        return got == want, rate
+        ok = got == want
+        return ok, rate
     finally:
         ssh("cd ~/flrc-modem && kill $(cat rnsd.pid) 2>/dev/null; pkill -f 'rncp --config' ; true")
         lap.terminate()
         lap.wait(10)
         lap_log.close()
+        time.sleep(1)                                    # ports released
+        board_stats("after")
+        pkt_summary("laptop", (tmp_path / "rnsd.log").read_text())
+        pkt_summary("pi", ssh("cat ~/flrc-modem/rnsd.log").stdout)
+        if not ok:
+            keep_logs(tmp_path)
         print("laptop rnsd log tail:\n", (tmp_path / "rnsd.log").read_text()[-3000:])
         print("pi rnsd log tail:\n", ssh("tail -40 ~/flrc-modem/rnsd.log").stdout)
 

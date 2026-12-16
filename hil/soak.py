@@ -113,7 +113,14 @@ class Soak:
         m = re.search(r"rncp .* = ([0-9.]+) kB/s", r.stdout)
         print(f"rncp: {'ok' if r.returncode == 0 else 'FAILED'} "
               f"{m.group(1) + ' kB/s' if m else ''}", flush=True)
+        for line in r.stdout.splitlines():               # board STATS and packet counts
+            if line.startswith("STATS ") or " interface: tx_pkts=" in line \
+                    or line.startswith("listener announce"):
+                print("  " + line, flush=True)
         if r.returncode != 0:
+            log = HERE / "results" / f"rns-fail-{time.strftime('%Y%m%d-%H%M%S')}-pytest.log"
+            log.write_text(r.stdout + r.stderr)
+            print(f"  full rncp test output: {log}", flush=True)
             self.fail("rncp transfer failed:\n" + r.stdout[-1500:])
 
     def reboot_pi(self):

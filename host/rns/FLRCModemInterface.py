@@ -9,6 +9,7 @@
 #     port = /dev/ttyACM0
 #
 # RNS loads this file with exec(); `Interface` and `RNS` are provided as globals.
+import hashlib
 import queue
 import threading
 import time
@@ -41,6 +42,9 @@ class FLRCModemInterface(Interface):
         self.online = False
         self.device = None
         self.out_dropped = 0
+        self.queued_pkts = 0
+        self.tx_pkts = 0
+        self.rx_pkts = 0
         self._lock = threading.Lock()
         self._out = queue.Queue(maxsize=self.OUT_QUEUE)
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -80,6 +84,8 @@ class FLRCModemInterface(Interface):
                     data = dev.recv_sdu(timeout=0.5)
                     if data:
                         self.rxb += len(data)
+                        self.rx_pkts += 1
+                        self._log_pkt("rx", data)
                         self.owner.inbound(data, self)
                     if dev.logs:
                         for line in dev.logs[:]:
@@ -104,6 +110,7 @@ class FLRCModemInterface(Interface):
             return
         try:
             self._out.put_nowait(bytes(data))
+            self.queued_pkts += 1
         except queue.Full:
             self.out_dropped += 1
             if self.out_dropped in (1, 10, 100) or self.out_dropped % 1000 == 0:
@@ -124,6 +131,8 @@ class FLRCModemInterface(Interface):
             try:
                 dev.send_sdu(data, timeout=self.SEND_TIMEOUT_S)
                 self.txb += len(data)
+                self.tx_pkts += 1
+                self._log_pkt("tx", data)
             except TimeoutError:
                 self.out_dropped += 1
                 RNS.log(f"{self} modem gave no credit for {self.SEND_TIMEOUT_S} s, packet "
@@ -131,6 +140,18 @@ class FLRCModemInterface(Interface):
             except Exception as e:
                 self.out_dropped += 1
                 RNS.log(f"{self} send failed: {e}", RNS.LOG_ERROR)
+
+    # -- diagnostics -------------------------------------------------------
+    def _log_pkt(self, direction, data):
+        # Same digest on both ends: a packet can be traced from the sender's rnsd log
+        # to the receiver's. Logged at the most verbose level only.
+        RNS.log(f"{self} pkt {direction} {len(data)} B "
+                f"{hashlib.sha256(data).hexdigest()[:12]}", RNS.LOG_EXTREME)
+
+    def counters(self):
+        return {"queued_pkts": self.queued_pkts, "tx_pkts": self.tx_pkts,
+                "rx_pkts": self.rx_pkts, "out_dropped": self.out_dropped,
+                "out_queue": self._out.qsize(), "txb": self.txb, "rxb": self.rxb}
 
     def detach(self):
         self.detached = True

@@ -86,3 +86,41 @@ def test_rns_send_never_blocks_transport(fake, monkeypatch):
         assert fake.data == [b"x" * 100] * 3
     finally:
         iface.detach()
+
+
+def wait_for(cond, s=5.0):
+    t0 = time.time()
+    while time.time() - t0 < s:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_rns_counts_and_logs_each_packet(fake, monkeypatch):
+    """Diagnostics for a lost Reticulum packet: per-direction packet counters, and one
+    log line per packet with a digest, so the same packet can be found in the
+    sender's and the receiver's rnsd logs."""
+    cls = load_interface(monkeypatch)
+    import RNS
+    logged = []
+    monkeypatch.setattr(RNS, "log", lambda msg, level=3, *a, **k: logged.append(msg))
+    owner = Owner()
+    iface = cls(owner, {"name": "FLRC test", "port": "fake"})
+    try:
+        assert wait_for(lambda: iface.online)
+        fake.grant(2)
+        iface.process_outgoing(b"link request")
+        assert wait_for(lambda: len(fake.data) == 1)
+        fake.deliver(b"proof")
+        assert wait_for(lambda: owner.inbound_pkts == [b"proof"])
+        c = iface.counters()
+        assert c["queued_pkts"] == 1 and c["tx_pkts"] == 1 and c["rx_pkts"] == 1
+        assert c["out_dropped"] == 0 and c["out_queue"] == 0
+        import hashlib
+        tx_id = hashlib.sha256(b"link request").hexdigest()[:12]
+        rx_id = hashlib.sha256(b"proof").hexdigest()[:12]
+        assert any(f"pkt tx 12 B {tx_id}" in m for m in logged), logged
+        assert any(f"pkt rx 5 B {rx_id}" in m for m in logged), logged
+    finally:
+        iface.detach()

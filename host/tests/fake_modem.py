@@ -52,6 +52,9 @@ class FakeModem:
     def grant(self, n):
         self._emit(hl.CREDIT, struct.pack("<H", n))
 
+    def deliver(self, payload):
+        self._emit(hl.DATA, payload)
+
     def _emit(self, ftype, payload):
         self._seq = (self._seq + 1) & 0xFF
         with self._lock:
