@@ -1,4 +1,5 @@
 #include "link_task.h"
+#include "esp_rom_sys.h"
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -50,16 +51,37 @@ void build_link() {
     rc.cr = s_set.cr;
     rc.power_dbm = s_set.power_dbm;
     if (!s_radio.configure(rc)) host_sendf(FrameType::LOG, "ERR radio configure");
+    // A possible master ranks the channels by noise first: 5 ms per channel, peak RSSI.
+    static int8_t noise[ChanMgr::kCount];
+    const bool scan = s_set.role != Role::SLAVE;
+    if (scan) {
+        for (int i = 0; i < ChanMgr::kCount; i++) {
+            s_radio.set_freq((uint16_t)(ChanMgr::kFirst + i * ChanMgr::kStep));
+            s_radio.start_rx();
+            esp_rom_delay_us(300);                       // let the AGC settle
+            int8_t peak = -127;
+            for (int64_t end = esp_timer_get_time() + 5000; esp_timer_get_time() < end;) {
+                int8_t r = s_radio.noise_rssi();
+                if (r > peak) peak = r;
+                esp_rom_delay_us(200);
+            }
+            noise[i] = peak;
+        }
+        s_radio.set_freq(s_set.rdv_mhz);
+    }
     s_radio.start_rx();
     s_link = new Link(s_radio, s_set.role, s_mac_lo, s_session, egress_sink, nullptr,
-                      timing_for(s_set.cr));
+                      timing_for(s_set.cr), s_set.rdv_mhz);
     s_link->set_clock(clock_now, nullptr);
+    if (scan)
+        for (int i = 0; i < ChanMgr::kCount; i++)
+            s_link->seed_noise((uint16_t)(ChanMgr::kFirst + i * ChanMgr::kStep), noise[i]);
     host_set_identity(role_name(s_set.role), s_session);
 }
 
 size_t stats_extra(char* out, size_t cap) {
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    int n = snprintf(out, cap, "%s cfg_role=%s cr=%u power=%d freq=%u session=%04x", s_state,
+    int n = snprintf(out, cap, "%s cfg_role=%s cr=%u power=%d rdv=%u session=%04x", s_state,
                      role_name(s_set.role), s_set.cr, s_set.power_dbm, s_set.rdv_mhz, s_session);
     xSemaphoreGive(s_state_mutex);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
@@ -73,6 +95,7 @@ void publish_state() {
     C(tx_new) C(tx_retx) C(abandoned) C(link_rejected_len) C(rx_seg) C(rx_dup)
     C(rx_out_of_window) C(sdu_delivered) C(sdu_crc_fail) C(resync) C(peer_restart) C(sync_loss)
     C(bursts_tx) C(ctrl_rx) C(data_rx) C(pkt_unknown) C(peer_lost_pkts)
+    C(chan_switch) C(chan_fallback) C(chan_revert)
 #undef C
     char buf[sizeof s_state];
     s_link->format_state(buf, sizeof buf);

@@ -34,7 +34,10 @@
     X(ctrl_rx)            \
     X(data_rx)            \
     X(pkt_unknown)        \
-    X(peer_lost_pkts)
+    X(peer_lost_pkts)     \
+    X(chan_switch)        \
+    X(chan_fallback)      \
+    X(chan_revert)
 
 struct Stats {
 #define X(name) uint32_t name;

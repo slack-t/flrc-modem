@@ -45,7 +45,9 @@ def test_goodput_one_way_long():
     print("\nTX", tx, "\nRX", rx)
     assert int(rx["bad"]) == 0
     assert int(rx["gaps"]) == 0
-    assert float(rx["goodput_kbps"]) >= 500
+    # Over the whole sending time, not first-to-last SDU: a stall must fail this.
+    assert int(rx["rx_bytes"]) * 8 / LONG / 1000 >= 500
+    assert int(rx["rx_sdus"]) == int(tx["tx_sdus"])        # everything sent arrived
     for where in ("local", "pi"):
         st = stats(where)
         assert int(st["sdu_crc_fail"]) == 0
@@ -58,7 +60,8 @@ def test_bidirectional():
     for s in (a, b):
         assert int(s["bad"]) == 0
         assert int(s["gaps"]) == 0
-        assert float(s["goodput_kbps"]) >= 200
+        assert int(s["rx_bytes"]) * 8 / 60 / 1000 >= 200
+    assert int(a["rx_sdus"]) == int(b["tx_sdus"]) and int(b["rx_sdus"]) == int(a["tx_sdus"])
 
 
 def test_receiver_stall():

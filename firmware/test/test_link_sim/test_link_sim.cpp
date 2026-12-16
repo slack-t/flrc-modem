@@ -199,6 +199,94 @@ static void test_idle_beacon_rate_slave_silent() {
     TEST_ASSERT_TRUE(m >= 19 && m <= 22);
 }
 
+static void test_link_moves_off_bad_channel() {
+    Sim s(0, 0, 0);
+    s.air.set_freq_loss(2460, 0.30);                          // rendezvous channel is bad
+    Source src(7, 500);
+    s.run(30000000, &src, nullptr);
+    uint16_t fa = s.air.radio(0).freq(), fb = s.air.radio(1).freq();
+    printf("bad channel: now on %u/%u, switches %u\n", fa, fb, (unsigned)s.a->chan_switches());
+    TEST_ASSERT_EQUAL_UINT16(fa, fb);
+    TEST_ASSERT_NOT_EQUAL(2460, fa);
+    TEST_ASSERT_EQUAL_UINT16(fa, s.a->current_freq());
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+    // The last 10 s run on the clean channel at full speed.
+    uint64_t before = s.nb.got_bytes;
+    s.run(40000000, &src, nullptr);
+    double kbps = (s.nb.got_bytes - before) * 8.0 / 10e6 * 1e3;
+    printf("after move: %.0f kbps\n", kbps);
+    TEST_ASSERT_TRUE(kbps > 550);
+}
+
+static void test_switch_command_lost_both_rejoin_via_rendezvous() {
+    Sim s(0, 0, 0);
+    Source src(8, 500);
+    s.run(1000000, &src, nullptr);                            // link up on the rendezvous channel
+    TEST_ASSERT_TRUE(s.a->mac().link_up());
+    // The master learns 2420 is quiet and announces a move, but every echo from
+    // the slave is lost: the slave moves, the master must not.
+    s.air.channel(1).set_loss(1.0);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, -90);
+    s.a->seed_noise(2420, -100);
+    s.run(1500000, &src, nullptr);
+    TEST_ASSERT_TRUE(s.b->chan_switches() >= 1);
+    TEST_ASSERT_EQUAL_UINT16(2460, s.air.radio(0).freq());
+    TEST_ASSERT_EQUAL(0, s.a->chan_switches());
+    s.air.channel(1).set_loss(0.0);
+    uint64_t before = s.nb.got_bytes;
+    s.run(15000000, &src, nullptr);
+    uint16_t fa = s.air.radio(0).freq(), fb = s.air.radio(1).freq();
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("lost echo: on %u/%u, slave reverts %u, abandoned %u\n", fa, fb,
+           (unsigned)s.b->chan_reverts(), (unsigned)st.abandoned);
+    TEST_ASSERT_EQUAL_UINT16(fa, fb);
+    TEST_ASSERT_EQUAL_UINT16(2420, fa);                       // the move completes once echoes return
+    TEST_ASSERT_TRUE(s.b->chan_reverts() >= 1);
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+    TEST_ASSERT_TRUE(s.nb.got_bytes - before > 100000);
+}
+
+static void test_dead_new_channel_both_return_via_rendezvous() {
+    Sim s(0, 0, 0);
+    Source src(9, 500);
+    s.air.set_freq_loss(2420, 1.0);                           // looks quiet, carries nothing
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, -90);
+    s.a->seed_noise(2420, -100);
+    s.a->seed_noise(2440, -95);
+    s.run(20000000, &src, nullptr);
+    uint16_t fa = s.air.radio(0).freq(), fb = s.air.radio(1).freq();
+    printf("dead channel: on %u/%u, fallbacks a=%u b=%u\n", fa, fb, (unsigned)s.a->chan_fallbacks(),
+           (unsigned)s.b->chan_fallbacks());
+    // The master falls back after 3 s; the slave gets there by fallback or by
+    // reverting to the channel it came from (here the rendezvous channel).
+    TEST_ASSERT_TRUE(s.a->chan_fallbacks() >= 1);
+    TEST_ASSERT_TRUE(s.b->chan_fallbacks() + s.b->chan_reverts() >= 1);
+    TEST_ASSERT_EQUAL_UINT16(fa, fb);
+    TEST_ASSERT_EQUAL_UINT16(2440, fa);                       // 2420 is banned, next quietest
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+}
+
+static void long_run(double loss, double burst_start, uint32_t burst_len, uint32_t seed) {
+    Sim s(loss, burst_start, burst_len);
+    Source src(seed, 500);
+    uint64_t prev = 0;
+    for (int w = 1; w <= 10; w++) {                           // 10 windows of 60 s
+        s.run((int64_t)w * 60000000, &src, nullptr);
+        double k = (s.nb.got_bytes - prev) * 8.0 / 60e6 * 1e3;
+        prev = s.nb.got_bytes;
+        if (k < 450) printf("window %d: %.0f kbps\n", w, k);
+        TEST_ASSERT_TRUE_MESSAGE(k >= 450, "goodput collapsed in a 60 s window");
+    }
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+}
+
+static void test_ten_minutes_clean_no_stall() { long_run(0, 0, 0, 21); }
+static void test_ten_minutes_lossy_no_stall() { long_run(0.01, 0.002, 8, 22); }
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
@@ -209,5 +297,10 @@ int main() {
     RUN_TEST(test_burst_us_matches_packets_sent);
     RUN_TEST(test_idle_beacon_rate);
     RUN_TEST(test_idle_beacon_rate_slave_silent);
+    RUN_TEST(test_link_moves_off_bad_channel);
+    RUN_TEST(test_switch_command_lost_both_rejoin_via_rendezvous);
+    RUN_TEST(test_dead_new_channel_both_return_via_rendezvous);
+    RUN_TEST(test_ten_minutes_clean_no_stall);
+    RUN_TEST(test_ten_minutes_lossy_no_stall);
     return UNITY_END();
 }

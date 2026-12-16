@@ -63,7 +63,8 @@ class Receiver:
         return self.bytes * 8 / (self.t_last - self.t_first) / 1000
 
 
-def run(dev, seconds, tx=False, rx=False, size=500, stall_at=None, stall_for=0, reboot_at=None):
+def run(dev, seconds, tx=False, rx=False, size=500, stall_at=None, stall_for=0, reboot_at=None,
+        stats_every=None, rate_kbps=None):
     stop = time.time() + seconds
     t0 = time.time()
     sent = [0, 0]
@@ -73,6 +74,11 @@ def run(dev, seconds, tx=False, rx=False, size=500, stall_at=None, stall_for=0, 
     def tx_loop():
         seq = 0
         while time.time() < stop:
+            if rate_kbps:                                  # pace to the requested rate
+                due = t0 + sent[1] * 8 / (rate_kbps * 1000)
+                if due > time.time():
+                    time.sleep(min(0.05, due - time.time()))
+                    continue
             try:
                 dev.send_sdu(make_sdu(seq, size), timeout=1.0)
             except TimeoutError:
@@ -89,8 +95,18 @@ def run(dev, seconds, tx=False, rx=False, size=500, stall_at=None, stall_for=0, 
     if th:
         th.start()
     stalled = rebooted = False
+    next_stats = t0 + stats_every if stats_every else None
     while time.time() < stop:
         el = time.time() - t0
+        if next_stats and time.time() >= next_stats:
+            next_stats += stats_every
+            try:
+                st = dev.stats(timeout=1.0)
+                st = " ".join(f"{k}={v}" for k, v in st.items())
+            except (TimeoutError, DeviceError) as e:
+                st = f"stats_error={e!r}"
+            print(f"STAT t={el:.0f} sent={sent[0]} rcvd={rcv.sdus} credits={dev.credits} {st}",
+                  flush=True)
         if stall_at is not None and not stalled and el >= stall_at:
             dev.pause_reading(True)
             time.sleep(stall_for)
@@ -120,6 +136,8 @@ def run(dev, seconds, tx=False, rx=False, size=500, stall_at=None, stall_for=0, 
         "tx_sdus": sent[0], "tx_bytes": sent[1],
         "tx_kbps": round(sent[1] * 8 / dt / 1000, 1),
         "rx_sdus": rcv.sdus, "rx_bytes": rcv.bytes, "goodput_kbps": round(rcv.kbps(), 1),
+        # Over the whole requested duration: a stall cannot hide in this one.
+        "rx_avg_kbps": round(rcv.bytes * 8 / seconds / 1000, 1),
         "gaps": rcv.gaps, "bad": rcv.bad, "last_seq": rcv.last if rcv.last is not None else -1,
         "rx_after_reboot": rcv.after_reboot, "seconds": round(dt, 1),
     }

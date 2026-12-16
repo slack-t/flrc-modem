@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "arq_rx.h"
 #include "arq_tx.h"
+#include "chanmgr.h"
 #include "mac.h"
 #include "radio_port.h"
 #include "stats.h"
@@ -13,8 +14,9 @@ class Link {
 public:
     using Clock = int64_t (*)(void* ctx);
 
+    // The radio must already be on `rdv_mhz` (the rendezvous channel).
     Link(RadioPort& radio, Role role, uint32_t mac_lo, uint16_t session, SduSink sink, void* ctx,
-         MacTiming t = {});
+         MacTiming t = {}, uint16_t rdv_mhz = 2460);
     // The clock is read after each (blocking) burst to timestamp its end.
     void set_clock(Clock c, void* ctx) { clock_ = c; clock_ctx_ = ctx; }
     bool submit_sdu(const uint8_t* d, uint16_t n) { return tx_.push_sdu(d, n); }
@@ -26,11 +28,22 @@ public:
     // Non-counter state as "key=value ..." for STATS replies.
     size_t format_state(char* out, size_t cap) const;
     const Mac& mac() const { return mac_; }
+    // Startup noise scan result (the caller tunes the radio and measures).
+    void seed_noise(uint16_t mhz, int8_t rssi) { chan_.seed_noise(mhz, rssi); }
+    uint16_t current_freq() const { return freq_; }
+    uint32_t chan_switches() const { return chan_switch_; }
+    uint32_t chan_fallbacks() const { return chan_fallback_; }
+    uint32_t chan_reverts() const { return chan_revert_; }
 
 private:
     void handle_control(const Control& c, const RxPacket& p);
     void close_peer_burst();
     void send_burst(const MacAction& a, int64_t now_us);
+    void tune(uint16_t mhz, int64_t now_us);
+    void channel_plan(Control& c, int64_t now_us);
+    void channel_after_tx(uint16_t frame, int64_t now_us);
+    void slave_move(int64_t now_us);
+    void channel_housekeeping(int64_t now_us);
 
     RadioPort& radio_;
     Mac mac_;
@@ -44,5 +57,19 @@ private:
     int8_t peer_rssi_ = 0;
     uint8_t peer_per_q8_ = 0;        // loss of the peer's last complete burst
     uint8_t my_per_q8_ = 0;          // what the peer reports about our bursts
+    // Channel management. The master decides; the slave follows chan_cmd.
+    ChanMgr chan_;
+    uint16_t freq_;
+    bool sw_pending_ = false;        // a switch is announced (master) or received (slave)
+    bool sw_echoed_ = false;         // master: the slave confirmed the announcement
+    uint16_t sw_to_ = 0, sw_at_ = 0;
+    uint32_t sw_sync_losses_ = 0;    // slave: sync-loss count when the switch arrived
+    bool awaiting_reply_ = false;    // master: our last burst has no reply yet
+    uint32_t last_sent_ = 0;         // master: packets in our last burst
+    bool was_up_ = false;
+    bool can_revert_ = false;        // slave: moved, master not heard on the new channel yet
+    uint16_t prev_freq_ = 0;
+    uint32_t revert_sync_losses_ = 0;
+    uint32_t chan_switch_ = 0, chan_fallback_ = 0, chan_revert_ = 0;
     uint32_t peer_restart_ = 0, ctrl_rx_ = 0, data_rx_ = 0, pkt_unknown_ = 0, peer_lost_ = 0;
 };
