@@ -35,7 +35,7 @@ def config_text(port, instance):
   panic_on_interface_error = No
 
 [logging]
-  loglevel = 4
+  loglevel = 7
 
 [interfaces]
   [[FLRC Modem]]
@@ -96,10 +96,11 @@ def rncp_transfer(tmp_path, size):
             ["ssh", PI, f"env {pi_env} {PI_BIN}/rncp --config {pcfg} -i {ident} -l -n -b 10 "
                         f"-s ~/flrc-modem/rx -O > ~/flrc-modem/rncp_rx.log 2>&1"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # rnsd holds announces from a newly connected local client for a while
-        # (ingress control); send only once the listener's announce is accepted.
+        # The listener's first announce waits for its proof-of-work stamp (RNS 1.6),
+        # 40-110 s on the Pi; send only once rnsd has accepted it. "Valid announce" is
+        # logged at loglevel 7 only.
         t_wait = time.time()
-        while time.time() - t_wait < 120:
+        while time.time() - t_wait < 300:
             r = ssh(f"grep -c 'Valid announce for <{dest}>' ~/flrc-modem/rnsd.log")
             if r.stdout.strip() not in ("", "0"):
                 break

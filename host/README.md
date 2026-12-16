@@ -40,8 +40,8 @@ Opening the port does not reset the board (the device class drops RTS before DTR
    `PYTHONPATH=/path/to/flrc-modem/host rnsd`. Set the same `PYTHONPATH` for `rncp`,
    `rnstatus` etc.: if they cannot reach a running `rnsd` they load the config
    themselves and need the package too.
-4. A freshly started local program's announces are held by `rnsd` for up to a couple
-   of minutes (RNS ingress control) before they go out on the modem.
+4. A freshly started program's first announce can take a minute or two on a slow host
+   such as a Raspberry Pi: Reticulum computes a proof-of-work stamp for it first.
 
 The interface uses a fixed 2048-byte hardware MTU and announces 600 kbps. It sends only
 when the modem has granted a credit (the device's free buffer count), so a slow radio
