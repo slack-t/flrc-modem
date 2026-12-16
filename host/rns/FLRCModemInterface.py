@@ -1,0 +1,122 @@
+# Reticulum external interface for the FLRC modem (RNS 1.6.2).
+#
+# Install: copy this file to ~/.reticulum/interfaces/ (or <configdir>/interfaces/),
+# make the `flrc` package importable (PYTHONPATH=<repo>/host), and add:
+#
+#   [[FLRC Modem]]
+#     type = FLRCModemInterface
+#     enabled = yes
+#     port = /dev/ttyACM0
+#
+# RNS loads this file with exec(); `Interface` and `RNS` are provided as globals.
+import threading
+import time
+
+try:
+    from flrc.device import Device, DeviceError
+except ImportError as e:  # pragma: no cover - depends on the user's setup
+    raise ImportError("FLRCModemInterface needs the flrc package: set PYTHONPATH to the "
+                      "flrc-modem host/ directory") from e
+
+
+class FLRCModemInterface(Interface):
+    HW_MTU = 2048
+    FIXED_MTU = True
+    AUTOCONFIGURE_MTU = False
+    RECONNECT_S = 2.0
+    SEND_TIMEOUT_S = 5.0
+
+    def __init__(self, owner, configuration):
+        super().__init__()
+        c = Interface.get_config_obj(configuration)
+        self.name = c["name"]
+        self.port = c["port"] if "port" in c else None
+        if not self.port:
+            raise ValueError(f"No port specified for {self}")
+        self.owner = owner
+        self.HW_MTU = FLRCModemInterface.HW_MTU
+        self.bitrate = 600000
+        self.online = False
+        self.device = None
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    # -- connection supervision -----------------------------------------
+    def _connect(self):
+        dev = Device(self.port)
+        dev.open()
+        with self._lock:
+            self.device = dev
+        info = dev.hello()
+        RNS.log(f"{self} connected: fw={info.get('fw')} mtu={info.get('mtu')} "
+                f"role={info.get('role')}", RNS.LOG_NOTICE)
+        self.online = True
+        return dev
+
+    def _disconnect(self):
+        self.online = False
+        with self._lock:
+            dev, self.device = self.device, None
+        if dev:
+            try:
+                dev.close()
+            except Exception:
+                pass
+
+    def _run(self):
+        while not self.detached:
+            try:
+                dev = self._connect()
+                while not self.detached:
+                    if dev.error:
+                        raise DeviceError(dev.error)
+                    data = dev.recv_sdu(timeout=0.5)
+                    if data:
+                        self.rxb += len(data)
+                        self.owner.inbound(data, self)
+                    if dev.logs:
+                        for line in dev.logs[:]:
+                            RNS.log(f"{self} device: {line}", RNS.LOG_DEBUG)
+                        dev.logs.clear()
+            except Exception as e:
+                if not self.detached:
+                    RNS.log(f"{self} lost the modem ({e}); retrying", RNS.LOG_ERROR)
+            self._disconnect()
+            if not self.detached:
+                time.sleep(self.RECONNECT_S)
+
+    # -- RNS interface API -----------------------------------------------
+    def process_outgoing(self, data):
+        if not self.online:
+            return
+        if not 1 <= len(data) <= self.HW_MTU:
+            RNS.log(f"{self} dropped a {len(data)} byte packet (MTU {self.HW_MTU})",
+                    RNS.LOG_ERROR)
+            return
+        with self._lock:
+            dev = self.device
+        if dev is None:
+            return
+        try:
+            # Blocks until the modem grants a credit: this is the backpressure.
+            dev.send_sdu(bytes(data), timeout=self.SEND_TIMEOUT_S)
+            self.txb += len(data)
+        except TimeoutError:
+            RNS.log(f"{self} modem gave no credit for {self.SEND_TIMEOUT_S} s, packet dropped",
+                    RNS.LOG_WARNING)
+        except Exception as e:
+            RNS.log(f"{self} send failed: {e}", RNS.LOG_ERROR)
+
+    def detach(self):
+        self.detached = True
+        self._disconnect()
+
+    def should_ingress_limit(self):
+        return False
+
+    def __str__(self):
+        return f"FLRCModemInterface[{self.name}]"
+
+
+interface_class = FLRCModemInterface
