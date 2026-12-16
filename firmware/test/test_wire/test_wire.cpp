@@ -36,6 +36,7 @@ static Control sample() {
     c.frame = 0xABCD;
     c.is_master = true;
     c.link_up = true;
+    c.rx_stalled = true;
     c.burst_us = 19000;
     c.grant_us = 8000;
     c.ack_base = 0xFFF0;
@@ -62,6 +63,7 @@ static void test_control_roundtrip_all_fields() {
     TEST_ASSERT_EQUAL_HEX16(c.frame, d.frame);
     TEST_ASSERT_EQUAL(c.is_master, d.is_master);
     TEST_ASSERT_EQUAL(c.link_up, d.link_up);
+    TEST_ASSERT_EQUAL(c.rx_stalled, d.rx_stalled);
     TEST_ASSERT_EQUAL(c.burst_us, d.burst_us);
     TEST_ASSERT_EQUAL(c.grant_us, d.grant_us);
     TEST_ASSERT_EQUAL_HEX16(c.ack_base, d.ack_base);
@@ -107,6 +109,18 @@ static void test_last_flag_independent_of_type() {
     TEST_ASSERT_TRUE(pkt_last(d, kDataLen));
 }
 
+static void test_control_flags_are_independent() {
+    Control c = sample();
+    c.is_master = false; c.link_up = false; c.rx_stalled = true;
+    uint8_t out[kCtrlLen];
+    encode_control(c, out);
+    Control d{};
+    TEST_ASSERT_TRUE(decode_control(out, kCtrlLen, d));
+    TEST_ASSERT_FALSE(d.is_master);
+    TEST_ASSERT_FALSE(d.link_up);
+    TEST_ASSERT_TRUE(d.rx_stalled);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_data_roundtrip);
@@ -115,5 +129,6 @@ int main() {
     RUN_TEST(test_control_rejects_40_and_42);
     RUN_TEST(test_pkt_type_unknown_for_type_bits_10_11);
     RUN_TEST(test_last_flag_independent_of_type);
+    RUN_TEST(test_control_flags_are_independent);
     return UNITY_END();
 }

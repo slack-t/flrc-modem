@@ -21,6 +21,7 @@ struct Control {
     bool last;
     uint16_t session, frame;
     bool is_master, link_up;
+    bool rx_stalled;       // receiver cannot hold a full window: send no new data
     uint16_t burst_us;     // rest of this burst after this packet
     uint16_t grant_us;     // master only: airtime granted to the slave
     uint16_t ack_base;     // next expected seq

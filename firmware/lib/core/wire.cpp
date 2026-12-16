@@ -52,7 +52,7 @@ void encode_control(const Control& c, uint8_t* out) {
     w.u8(kTypeCtrl | (c.last ? kLast : 0));
     w.u16(c.session);
     w.u16(c.frame);
-    w.u8((uint8_t)((c.is_master ? 1 : 0) | (c.link_up ? 2 : 0)));
+    w.u8((uint8_t)((c.is_master ? 1 : 0) | (c.link_up ? 2 : 0) | (c.rx_stalled ? 4 : 0)));
     w.u16(c.burst_us);
     w.u16(c.grant_us);
     w.u16(c.ack_base);
@@ -76,6 +76,7 @@ bool decode_control(const uint8_t* in, size_t n, Control& c) {
     uint8_t f = r.u8();
     c.is_master = f & 1;
     c.link_up = f & 2;
+    c.rx_stalled = f & 4;
     c.burst_us = r.u16();
     c.grant_us = r.u16();
     c.ack_base = r.u16();
