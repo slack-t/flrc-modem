@@ -9,6 +9,7 @@
 #     port = /dev/ttyACM0
 #
 # RNS loads this file with exec(); `Interface` and `RNS` are provided as globals.
+import queue
 import threading
 import time
 
@@ -25,6 +26,7 @@ class FLRCModemInterface(Interface):
     AUTOCONFIGURE_MTU = False
     RECONNECT_S = 2.0
     SEND_TIMEOUT_S = 5.0
+    OUT_QUEUE = 64          # packets waiting for modem credit; more are dropped
 
     def __init__(self, owner, configuration):
         super().__init__()
@@ -38,9 +40,13 @@ class FLRCModemInterface(Interface):
         self.bitrate = 600000
         self.online = False
         self.device = None
+        self.out_dropped = 0
         self._lock = threading.Lock()
+        self._out = queue.Queue(maxsize=self.OUT_QUEUE)
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
+        self._sender = threading.Thread(target=self._send_loop, daemon=True)
+        self._sender.start()
 
     # -- connection supervision -----------------------------------------
     def _connect(self):
@@ -88,25 +94,43 @@ class FLRCModemInterface(Interface):
 
     # -- RNS interface API -----------------------------------------------
     def process_outgoing(self, data):
+        # Called from Reticulum's Transport: never wait here. Packets queue for the
+        # sender thread, which waits for modem credit (the backpressure).
         if not self.online:
             return
         if not 1 <= len(data) <= self.HW_MTU:
             RNS.log(f"{self} dropped a {len(data)} byte packet (MTU {self.HW_MTU})",
                     RNS.LOG_ERROR)
             return
-        with self._lock:
-            dev = self.device
-        if dev is None:
-            return
         try:
-            # Blocks until the modem grants a credit: this is the backpressure.
-            dev.send_sdu(bytes(data), timeout=self.SEND_TIMEOUT_S)
-            self.txb += len(data)
-        except TimeoutError:
-            RNS.log(f"{self} modem gave no credit for {self.SEND_TIMEOUT_S} s, packet dropped",
-                    RNS.LOG_WARNING)
-        except Exception as e:
-            RNS.log(f"{self} send failed: {e}", RNS.LOG_ERROR)
+            self._out.put_nowait(bytes(data))
+        except queue.Full:
+            self.out_dropped += 1
+            if self.out_dropped in (1, 10, 100) or self.out_dropped % 1000 == 0:
+                RNS.log(f"{self} modem not accepting data, {self.out_dropped} packets "
+                        f"dropped so far", RNS.LOG_WARNING)
+
+    def _send_loop(self):
+        while not self.detached:
+            try:
+                data = self._out.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            with self._lock:
+                dev = self.device
+            if dev is None:
+                self.out_dropped += 1
+                continue
+            try:
+                dev.send_sdu(data, timeout=self.SEND_TIMEOUT_S)
+                self.txb += len(data)
+            except TimeoutError:
+                self.out_dropped += 1
+                RNS.log(f"{self} modem gave no credit for {self.SEND_TIMEOUT_S} s, packet "
+                        f"dropped", RNS.LOG_WARNING)
+            except Exception as e:
+                self.out_dropped += 1
+                RNS.log(f"{self} send failed: {e}", RNS.LOG_ERROR)
 
     def detach(self):
         self.detached = True

@@ -27,6 +27,7 @@ class Device:
         self._stats = queue.Queue()
         self._cmd_lock = threading.Lock()
         self._tx_lock = threading.Lock()
+        self._send_gate = threading.Lock()
         self._seq = 0
         self._paused = threading.Event()
         self.logs = []
@@ -171,16 +172,35 @@ class Device:
                 out[k] = v
         return out
 
+    RESYNC_AFTER_S = 1.0
+
     def send_sdu(self, data: bytes, timeout=5.0) -> None:
+        """Sends one SDU once the device has granted a credit. After RESYNC_AFTER_S
+        without credit, asks for HELLO: its absolute count repairs credits lost with
+        a CREDIT frame corrupted on USB. That is exact because the device handles
+        our earlier DATA frames before the hello command, and the send gate keeps
+        new DATA out until the answer is in."""
         if not 1 <= len(data) <= hl.MAX_PAYLOAD:
             raise ValueError("SDU must be 1..2048 bytes")
-        with self._cv:
-            if not self._cv.wait_for(lambda: self._credits > 0 or self.error, timeout):
-                raise TimeoutError("no credit from device")
-            if self.error:
-                raise DeviceError(self.error)
-            self._credits -= 1
-        self._send(hl.DATA, data)
+        deadline = time.time() + timeout
+        with self._send_gate:
+            while True:
+                left = deadline - time.time()
+                with self._cv:
+                    ok = self._cv.wait_for(lambda: self._credits > 0 or self.error,
+                                           max(0.0, min(self.RESYNC_AFTER_S, left)))
+                    if self.error:
+                        raise DeviceError(self.error)
+                    if ok:
+                        self._credits -= 1
+                        break
+                if time.time() >= deadline:
+                    raise TimeoutError("no credit from device")
+                try:
+                    self.hello(timeout=min(1.0, max(0.1, deadline - time.time())))
+                except TimeoutError:
+                    pass
+            self._send(hl.DATA, data)
 
     def recv_sdu(self, timeout=None):
         try:
