@@ -1,0 +1,6 @@
+.pio/
+__pycache__/
+.venv/
+.superpowers/
+sdkconfig.t3s3
+hil/results/*.csv
