@@ -53,6 +53,8 @@ static void test_cobs_decode_rejects_overflow() {
 }
 
 
+void run_hostlink_tests();
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_crc32_known_vector);
@@ -61,5 +63,6 @@ int main() {
     RUN_TEST(test_cobs_no_zero_in_output);
     RUN_TEST(test_cobs_decode_rejects_embedded_zero);
     RUN_TEST(test_cobs_decode_rejects_overflow);
+    run_hostlink_tests();
     return UNITY_END();
 }
