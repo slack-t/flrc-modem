@@ -4,3 +4,4 @@ __pycache__/
 .superpowers/
 sdkconfig.t3s3
 hil/results/*.csv
+hil/results/*.log
