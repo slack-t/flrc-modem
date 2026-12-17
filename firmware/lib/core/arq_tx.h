@@ -27,6 +27,9 @@ public:
     // Peer's receive buffer cannot take a full window: no new data, and the
     // abandon limits are frozen until it clears.
     void set_peer_stalled(bool stalled, int64_t now_us);
+    // Whether the peer is currently heard. While it is not (outage, re-sync, channel
+    // fallback) the abandon limits are frozen too: data waits, it is not dropped.
+    void set_peer_heard(bool heard, int64_t now_us);
     uint16_t discard_to() const { return (uint16_t)base_; }
     // Packets the sender wants to send in burst `frame`: new data, segments the
     // peer reported missing, and unacked segments whose retransmit timer has run out.
@@ -64,5 +67,8 @@ private:
     uint32_t woff_ = 0;
     bool wopen_ = false;     // slot of wseg_ initialised for writing
     bool peer_stalled_ = false;
+    bool peer_heard_ = true;
+    bool held() const { return peer_stalled_ || !peer_heard_; }
+    void hold(bool stalled, bool heard, int64_t now_us);
     ArqTxStats stats_{};
 };

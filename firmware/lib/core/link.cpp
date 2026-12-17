@@ -104,6 +104,7 @@ void Link::close_peer_burst() {
 void Link::handle_control(const Control& c, const RxPacket& p) {
     close_peer_burst();
     ctrl_rx_++;
+    last_ctrl_us_ = p.t_us;
     mac_.on_control(c, p.t_us);
     if (mac_.peer_session_changed()) {
         // The peer restarted: its ARQ state is gone, so ours must start over too.
@@ -136,6 +137,7 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
         }
     }
     tx_.on_ack(c.ack_base, c.sack, bursts_);
+    tx_.set_peer_heard(true, p.t_us);
     tx_.set_peer_stalled(c.rx_stalled, p.t_us);
     rx_.on_discard_to(c.discard_to);
 }
@@ -212,6 +214,7 @@ void Link::send_burst(const MacAction& a, int64_t now_us) {
 
 void Link::on_tick(int64_t now_us) {
     rx_.pump();
+    tx_.set_peer_heard(mac_.link_up() && now_us - last_ctrl_us_ <= kPeerHeardUs, now_us);
     mac_.set_my_queue(tx_.queue_pkts(bursts_ + 1));
     MacAction a = mac_.on_tick(now_us);
     channel_housekeeping(now_us);      // after the MAC has applied its timeouts

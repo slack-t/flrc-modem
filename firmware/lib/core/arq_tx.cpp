@@ -65,8 +65,9 @@ void ArqTx::advance_base() {
 }
 
 bool ArqTx::next_packet(int64_t now_us, uint32_t frame, uint8_t* out) {
-    // Give up on the oldest segment once it is hopeless (never while the peer is stalled).
-    while (!peer_stalled_ && base_ != next_new_) {
+    // Give up on the oldest segment once it is hopeless (never while held: the peer
+    // is stalled or not heard, so its failures say nothing about the segment).
+    while (!held() && base_ != next_new_) {
         Seg& b = seg(base_);
         bool due = b.needs_retx || frame - b.last_tx_frame >= kRetxFrames;
         if (!((b.tx_count >= kMaxTx && due) || now_us - b.first_tx_us > kMaxAgeUs)) break;
@@ -82,7 +83,7 @@ bool ArqTx::next_packet(int64_t now_us, uint32_t frame, uint8_t* out) {
         emit(k, out);
         s.needs_retx = false;
         s.last_tx_frame = frame;
-        if (!peer_stalled_ && s.tx_count < 255) s.tx_count++;
+        if (!held() && s.tx_count < 255) s.tx_count++;
         stats_.tx_retx++;
         return true;
     }
@@ -126,11 +127,21 @@ void ArqTx::on_ack(uint16_t ack_base, const uint8_t sack[16], uint32_t frame) {
     advance_base();
 }
 
-void ArqTx::set_peer_stalled(bool stalled, int64_t now_us) {
-    if (peer_stalled_ && !stalled) {
-        for (uint32_t k = base_; k != next_new_; k++) seg(k).first_tx_us = now_us;
-    }
+void ArqTx::set_peer_stalled(bool stalled, int64_t now_us) { hold(stalled, peer_heard_, now_us); }
+
+void ArqTx::set_peer_heard(bool heard, int64_t now_us) { hold(peer_stalled_, heard, now_us); }
+
+void ArqTx::hold(bool stalled, bool heard, int64_t now_us) {
+    const bool was_held = held();
     peer_stalled_ = stalled;
+    peer_heard_ = heard;
+    if (was_held && !held()) {
+        // Released: the limits restart now, attempts made into the void do not count.
+        for (uint32_t k = base_; k != next_new_; k++) {
+            seg(k).first_tx_us = now_us;
+            if (seg(k).tx_count > 1) seg(k).tx_count = 1;
+        }
+    }
 }
 
 uint16_t ArqTx::queue_pkts(uint32_t frame) const {
@@ -138,8 +149,8 @@ uint16_t ArqTx::queue_pkts(uint32_t frame) const {
     for (uint32_t k = base_; k != next_new_; k++) {
         const Seg& s = segs_[k % kSegments];
         if (s.acked) continue;
-        // While the peer's host is stalled, resending on the timer only burns airtime.
-        if (s.needs_retx || (!peer_stalled_ && frame - s.last_tx_frame >= kRetxFrames)) n++;
+        // While held (peer stalled or not heard), resending on the timer only burns airtime.
+        if (s.needs_retx || (!held() && frame - s.last_tx_frame >= kRetxFrames)) n++;
     }
     n += (wseg_ - next_new_) + (woff_ ? 1 : 0);
     return (uint16_t)(n > 0xFFFF ? 0xFFFF : n);

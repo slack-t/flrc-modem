@@ -296,6 +296,34 @@ static void test_dead_new_channel_both_return_via_rendezvous() {
     TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
 }
 
+// A few seconds without hearing the peer (radio reset, re-sync, channel fallback)
+// must delay data, not lose it: the give-up limits count only time the peer is
+// heard (HIL soak 2026-12-16: 50 segments abandoned in a ~2 s outage).
+static void outage_keeps_data(int64_t outage_us) {
+    Sim s(0, 0, 0);
+    Source src(10, 500);
+    s.run(2000000, &src, nullptr);
+    s.air.channel(0).set_loss(1.0);
+    s.air.channel(1).set_loss(1.0);
+    s.run(2000000 + outage_us, &src, nullptr);
+    s.air.channel(0).set_loss(0.0);
+    s.air.channel(1).set_loss(0.0);
+    uint64_t before = s.nb.got_bytes;
+    s.run(2000000 + outage_us + 6000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("outage %.1f s: abandoned %u, delivered after %llu B\n", outage_us / 1e6,
+           (unsigned)st.abandoned, (unsigned long long)(s.nb.got_bytes - before));
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+    TEST_ASSERT_TRUE(s.nb.got_bytes - before > 200000);         // transfer resumed
+}
+
+static void test_short_outage_no_loss() { outage_keeps_data(800000); }     // link stays up
+static void test_outage_near_give_up_age_no_loss() { outage_keeps_data(1800000); }
+static void test_outage_past_link_down_no_loss() { outage_keeps_data(2500000); }
+
 static void long_run(double loss, double burst_start, uint32_t burst_len, uint32_t seed) {
     Sim s(loss, burst_start, burst_len);
     Source src(seed, 500);
@@ -406,6 +434,9 @@ int main() {
     RUN_TEST(test_link_moves_off_bad_channel);
     RUN_TEST(test_switch_command_lost_both_rejoin_via_rendezvous);
     RUN_TEST(test_dead_new_channel_both_return_via_rendezvous);
+    RUN_TEST(test_short_outage_no_loss);
+    RUN_TEST(test_outage_near_give_up_age_no_loss);
+    RUN_TEST(test_outage_past_link_down_no_loss);
     RUN_TEST(test_ten_minutes_clean_no_stall);
     RUN_TEST(test_ten_minutes_lossy_no_stall);
     return UNITY_END();

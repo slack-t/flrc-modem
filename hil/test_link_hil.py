@@ -104,6 +104,18 @@ def test_reconfigure_mid_transfer():
     assert int(st["sdu_crc_fail"]) == 0
 
 
+def test_radio_reset_mid_transfer_no_loss():
+    """The receiving board's SX1280 resets silently while data flows (soak 2026-12-16:
+    50 segments abandoned in the outage that followed). Data must be late, not lost."""
+    tx, rx = tput(["--rx", "--at-cmd", "10:rtest fault"], ["--tx", "--size", "500"], 30)
+    st_lo, st_pi = stats("local"), stats("pi")
+    print("\nTX", tx, "\nRX", rx)
+    print(f"pi radio_reset={st_pi['radio_reset']} laptop abandoned={st_lo['abandoned']}")
+    assert int(st_pi["radio_reset"]) >= 1                     # the fault happened
+    assert int(rx["gaps"]) == 0 and int(rx["bad"]) == 0
+    assert int(st_lo["abandoned"]) == 0
+
+
 def test_two_masters_resolve():
     """Both boards forced to master: the higher MAC must step down and data must flow."""
     try:
