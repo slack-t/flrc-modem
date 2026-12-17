@@ -132,14 +132,15 @@ def rncp_transfer(tmp_path, size):
         t_wait = time.time()
         accepted = False
         while time.time() - t_wait < ANNOUNCE_WAIT_S:
-            r = ssh(f"grep -c 'Valid announce for <{dest}>' ~/flrc-modem/rnsd.log")
-            if r.stdout.strip() not in ("", "0"):
+            # Accepted by the laptop's rnsd, i.e. it crossed the radio link (the Pi's
+            # own rnsd also logs it, via its local socket, even with the link down).
+            if f"Valid announce for <{dest}>" in (tmp_path / "rnsd.log").read_text():
                 accepted = True
                 break
             time.sleep(2)
         print(f"listener announce accepted after {time.time() - t_wait:.0f} s")
-        assert accepted, (f"the listener's announce was not ready after {ANNOUNCE_WAIT_S} s "
-                          f"(Reticulum stamp still being computed on the Pi)")
+        assert accepted, (f"the listener's announce did not reach the laptop within "
+                          f"{ANNOUNCE_WAIT_S} s (stamp still being computed, or link down)")
 
         t0 = time.time()
         snd = subprocess.run([str(VENV_BIN / "rncp"), "--config", str(cfg), "-C", "-w", "60",
