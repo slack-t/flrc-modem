@@ -49,6 +49,9 @@ public:
     // Master, right after on_tick returned a burst for a frame that switches the rate:
     // the same frame planned again with the pending timing.
     MacAction retime_burst(int64_t now_us);
+    // Master: the frame after the current one starts `us` later (a survey slot).
+    void reserve_gap_us(uint32_t us);
+    bool master_between_frames() const { return state_ == M_WAIT; }
 
 private:
     enum State { M_WAIT, M_TX, M_RX, S_LISTEN, S_WAIT_TURN, S_TX };
@@ -74,6 +77,7 @@ private:
     uint16_t frame_ = 0;
     uint16_t my_queue_ = 0, peer_queue_ = 0;
     uint32_t grant_us_ = 0;          // slave: airtime granted by the master
+    uint32_t gap_us_ = 0;            // master: reserved before the next frame
     int64_t frame_start_ = 0;
     int64_t deadline_ = 0;           // state-specific: frame start, reply timeout, our turn
     int64_t last_peer_rx_ = INT64_MIN / 2;

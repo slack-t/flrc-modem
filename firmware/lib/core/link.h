@@ -15,6 +15,12 @@
 class Link {
 public:
     using Clock = int64_t (*)(void* ctx);
+    using Delay = void (*)(void* ctx, uint32_t us);   // busy-wait inside a survey slot
+    // Survey slots: every kSurveyEveryUs, alternating the current channel and the next
+    // other one; kSurveySamples noise readings over kSurveyUs at both ends.
+    static constexpr int64_t kSurveyEveryUs = 500000;
+    static constexpr uint32_t kSurveyUs = 3000;
+    static constexpr int kSurveySamples = 12;
 
     // The radio must already be on `rdv_mhz` (the rendezvous channel). The link starts
     // at the slowest rate step; `prop_us` is the one-way propagation delay.
@@ -35,6 +41,12 @@ public:
     uint32_t rate_fallbacks() const { return rate_fallback_; }
     // The clock is read after each (blocking) burst to timestamp its end.
     void set_clock(Clock c, void* ctx) { clock_ = c; clock_ctx_ = ctx; }
+    void set_delay(Delay d, void* ctx) { delay_ = d; delay_ctx_ = ctx; }
+    void set_survey_enabled(bool on) { survey_on_ = on; }   // test hook
+    uint32_t survey_count() const { return surveys_; }
+    uint32_t survey_conflicts() const { return survey_conflicts_; }   // surveys run with a switch pending
+    bool survey_armed() const { return survey_armed_; }
+    const ChanScores& scores() const { return scores_; }
     bool submit_sdu(const uint8_t* d, uint16_t n) { return tx_.push_sdu(d, n); }
     size_t tx_free_bytes() const { return tx_.free_bytes(); }
     void on_radio_event(int64_t now_us);   // drains read_rx
@@ -75,6 +87,9 @@ private:
     bool master_switch_due(uint16_t frame, int64_t now_us);   // true: the burst must be re-timed
     void switch_fields(Control& c);
     void switch_after_tx(uint16_t frame, int64_t now_us);
+    void survey_fields(Control& c, int64_t now_us);
+    uint16_t next_survey_other();
+    void do_survey(int end, int64_t now_us);
     void slave_move(int64_t now_us);
     void channel_housekeeping(int64_t now_us);
     void evaluate(int64_t now_us);          // every kEvalUs: quality windows and the policy
@@ -86,6 +101,19 @@ private:
     ArqRx rx_;
     Clock clock_ = nullptr;
     void* clock_ctx_ = nullptr;
+    Delay delay_ = nullptr;
+    void* delay_ctx_ = nullptr;
+    // Survey slots.
+    bool survey_on_ = true;
+    bool survey_armed_ = false;      // master: a slot is announced
+    bool survey_due_ = false;        // the slot is this frame: survey once the reply is done
+    uint16_t survey_mhz_ = 0, survey_at_ = 0;
+    int64_t next_survey_us_ = 0;
+    uint32_t survey_rr_ = 0;
+    int survey_other_ = 0;
+    uint8_t res_chan_ = kChanNone;   // slave: result for the next control packet
+    int8_t res_peak_ = 0, res_avg_ = 0;
+    uint32_t surveys_ = 0, survey_conflicts_ = 0;
     uint32_t bursts_ = 0;            // our bursts so far: the ARQ's frame counter
     // Quality of the peer's current burst.
     uint32_t peer_expected_ = 0, peer_got_ = 0;

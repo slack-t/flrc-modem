@@ -6,6 +6,8 @@
 namespace {
 constexpr uint16_t kAnnounceFrames = 4;   // switch at least 3 frames after the announcement
 constexpr int64_t kRevertSlackUs = 5000;
+constexpr uint32_t kSurveyGapUs = Link::kSurveyUs + 500;   // the slot plus retuning, both ways
+constexpr uint16_t kSurveyLeadFrames = 2;
 bool frame_reached(uint16_t frame, uint16_t at) { return (int16_t)(frame - at) >= 0; }
 }  // namespace
 
@@ -134,7 +136,8 @@ void Link::switch_after_tx(uint16_t frame, int64_t now_us) {
 
 void Link::channel_housekeeping(int64_t now_us) {
     const bool up = mac_.link_up();
-    if (was_up_ && !up) sw_pending_ = sw_echoed_ = awaiting_reply_ = want_chan_ = want_rate_ = false;
+    if (was_up_ && !up)
+        sw_pending_ = sw_echoed_ = awaiting_reply_ = want_chan_ = want_rate_ = survey_armed_ = survey_due_ = false;
     if (!was_up_ && up && from_rdv_) policy_.on_first_link(now_us);
     if (up) from_rdv_ = false;
     was_up_ = up;
@@ -181,6 +184,76 @@ void Link::channel_housekeeping(int64_t now_us) {
         sw_pending_ = sw_echoed_ = can_revert_ = want_chan_ = want_rate_ = false;
         chan_fallback_++;
     }
+}
+
+uint16_t Link::next_survey_other() {
+    for (int k = 0; k < ChanScores::kCount; k++) {
+        survey_other_ = (survey_other_ + 1) % ChanScores::kCount;
+        const uint16_t f = (uint16_t)(ChanScores::kFirst + survey_other_ * ChanScores::kStep);
+        if (f != freq_) return f;
+    }
+    return freq_;
+}
+
+// Master: announce slots kSurveyLeadFrames ahead and reserve the gap in the slot's frame.
+// Slave: report the last result once. Never while a switch is pending.
+void Link::survey_fields(Control& c, int64_t now_us) {
+    c.survey_chan = kChanNone;
+    c.survey_at = 0;
+    c.survey_res_chan = kChanNone;
+    if (!c.is_master) {
+        c.survey_res_chan = res_chan_;
+        c.survey_peak_dbm = res_peak_;
+        c.survey_avg_dbm = res_avg_;
+        res_chan_ = kChanNone;
+        return;
+    }
+    if (sw_pending_ || !mac_.link_up()) {
+        survey_armed_ = false;                         // a switch cancels a pending slot
+        return;
+    }
+    if (!survey_armed_ && survey_on_ && now_us >= next_survey_us_) {
+        survey_mhz_ = (survey_rr_++ % 2 == 0) ? freq_ : next_survey_other();
+        survey_at_ = (uint16_t)(c.frame + kSurveyLeadFrames);
+        survey_armed_ = true;
+        next_survey_us_ = now_us + kSurveyEveryUs;
+    }
+    if (!survey_armed_) return;
+    c.survey_chan = (uint8_t)(survey_mhz_ - 2400);
+    c.survey_at = survey_at_;
+    if (frame_reached(c.frame, survey_at_)) {
+        survey_armed_ = false;
+        survey_due_ = true;                            // after the slave's reply
+        mac_.reserve_gap_us(kSurveyGapUs);
+    }
+}
+
+// Both ends: leave the link channel for kSurveyUs, sample the noise, come back.
+void Link::do_survey(int end, int64_t now_us) {
+    survey_due_ = false;
+    if (sw_pending_) survey_conflicts_++;
+    const uint16_t home = freq_;
+    const bool away = survey_mhz_ != home;
+    if (away) radio_.set_freq(survey_mhz_);
+    radio_.start_rx();
+    int peak = -128, sum = 0;
+    for (int i = 0; i < kSurveySamples; i++) {
+        const int8_t r = radio_.noise_rssi();
+        if (r > peak) peak = r;
+        sum += r;
+        if (!away) rx_q_.on_noise_sample(r);
+        if (delay_) delay_(delay_ctx_, kSurveyUs / kSurveySamples);
+    }
+    if (away) radio_.set_freq(home);
+    radio_.start_rx();
+    const int avg = (sum + (sum < 0 ? -kSurveySamples / 2 : kSurveySamples / 2)) / kSurveySamples;
+    scores_.on_survey(survey_mhz_, end, radio_.step(), (int8_t)peak, (int8_t)avg, now_us);
+    if (end == 1) {
+        res_chan_ = (uint8_t)(survey_mhz_ - 2400);
+        res_peak_ = (int8_t)peak;
+        res_avg_ = (int8_t)avg;
+    }
+    surveys_++;
 }
 
 int64_t Link::next_deadline_us() const {
@@ -236,6 +309,9 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
         }
         peer_noise_ = c.noise_dbm;
         peer_busy_ = c.busy_q8;
+        if (c.survey_res_chan != kChanNone && ChanScores::index((uint16_t)(2400 + c.survey_res_chan)) >= 0)
+            scores_.on_survey((uint16_t)(2400 + c.survey_res_chan), 1, radio_.step(), c.survey_peak_dbm,
+                              c.survey_avg_dbm, p.t_us);
         awaiting_reply_ = false;
         if (sw_pending_ && c.sw_kind == sw_kind_ && c.sw_arg == sw_arg() && c.sw_at == sw_at_)
             sw_echoed_ = true;
@@ -251,6 +327,10 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
         } else {
             sw_pending_ = false;
         }
+        // A slot in this very frame: survey right after our reply.
+        survey_due_ = !sw_pending_ && c.survey_chan != kChanNone && c.survey_at == c.frame &&
+                      ChanScores::index((uint16_t)(2400 + c.survey_chan)) >= 0;
+        if (survey_due_) survey_mhz_ = (uint16_t)(2400 + c.survey_chan);
     }
     if (arq_held_) {                                   // heard at the new rate/channel
         arq_held_ = false;
@@ -301,6 +381,8 @@ void Link::on_radio_event(int64_t now_us) {
         }
     }
     rx_.pump();
+    if (survey_due_ && mac_.role() == Role::MASTER && mac_.master_between_frames())
+        do_survey(0, clock_ ? clock_(clock_ctx_) : now_us);
 }
 
 void Link::send_burst(const MacAction& planned, int64_t now_us) {
@@ -319,6 +401,7 @@ void Link::send_burst(const MacAction& planned, int64_t now_us) {
     if (c.is_master && mac_.link_up() && awaiting_reply_)
         peer_q_.on_burst(1, 0, 0, 0, 0);             // the slave's reply never came
     switch_fields(c);
+    survey_fields(c, now_us);
     c.burst_us = (uint32_t)(n * mac_.timing().data_pkt_us);
     c.last = n == 0;
     rx_.fill_ack(c.ack_base, c.sack);
@@ -346,7 +429,10 @@ void Link::send_burst(const MacAction& planned, int64_t now_us) {
     int64_t done = clock_ ? clock_(clock_ctx_)
                           : now_us + mac_.timing().ctrl_pkt_us + (int64_t)n * mac_.timing().data_pkt_us;
     mac_.on_burst_done(done);
-    if (!c.is_master) switch_after_tx(c.frame, done);
+    if (!c.is_master) {
+        switch_after_tx(c.frame, done);
+        if (survey_due_) do_survey(1, done);
+    }
 }
 
 void Link::on_tick(int64_t now_us) {
@@ -355,6 +441,9 @@ void Link::on_tick(int64_t now_us) {
                        now_us);
     mac_.set_my_queue(tx_.queue_pkts(bursts_ + 1));
     MacAction a = mac_.on_tick(now_us);
+    if (survey_due_ && mac_.role() == Role::MASTER &&
+        (mac_.master_between_frames() || a.kind == MacAction::TX_BURST))
+        do_survey(0, now_us);          // the reply never came: survey before the next frame
     channel_housekeeping(now_us);      // after the MAC has applied its timeouts
     if (now_us >= next_eval_) evaluate(now_us);
     if (a.kind == MacAction::TX_BURST) send_burst(a, now_us);

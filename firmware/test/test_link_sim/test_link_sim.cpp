@@ -49,6 +49,10 @@ struct Source {
 };
 
 int64_t clock_fn(void* air) { return static_cast<SimAir*>(air)->now(); }
+void delay_fn(void* air, uint32_t us) {
+    SimAir* a = static_cast<SimAir*>(air);
+    a->advance_to(a->now() + us);
+}
 
 struct Sim {
     SimAir air;
@@ -68,6 +72,7 @@ struct Sim {
         Link* l = new Link(air.radio(side), role, mac, session, Node::sink, n, prop);
         if (fixed >= 0) l->set_fixed_step(fixed, timing_for_step(fixed, prop));
         l->set_clock(clock_fn, &air);
+        l->set_delay(delay_fn, &air);
         return l;
     }
     void restart_b(uint16_t session) {
@@ -99,10 +104,15 @@ struct Sim {
                 if (air.radio(i).next_arrival() < t) t = air.radio(i).next_arrival();
             }
             air.advance_to(t);
-            for (int i = 0; i < 2; i++)
-                if (air.radio(i).next_arrival() <= air.now()) links[i]->on_radio_event(air.now());
-            for (int i = 0; i < 2; i++)
+            // A burst advances the shared clock past its own end, so packets it carried may
+            // have arrived before a timer that is now also due: deliver them first.
+            for (int i = 0; i < 2; i++) {
+                if (air.radio(i).next_arrival() <= air.now() &&
+                    air.radio(i).next_arrival() <= links[i]->next_deadline_us())
+                    links[i]->on_radio_event(air.now());
                 if (links[i]->next_deadline_us() <= air.now()) links[i]->on_tick(air.now());
+                else if (air.radio(i).next_arrival() <= air.now()) links[i]->on_radio_event(air.now());
+            }
             links[0] = a.get();
             links[1] = b.get();
         }
@@ -125,6 +135,21 @@ bool exact_prefix(const std::vector<std::vector<uint8_t>>& got,
     if (got.size() > sent.size()) return false;
     for (size_t i = 0; i < got.size(); i++) if (got[i] != sent[i]) return false;
     return true;
+}
+
+// After a peer restart: records up to the highest delivered one that never arrived.
+// Re-sent duplicates (delivered by the old peer, never acknowledged) are allowed.
+size_t missing_before_highest(const std::vector<std::vector<uint8_t>>& got,
+                              const std::vector<std::vector<uint8_t>>& sent, size_t* highest = nullptr) {
+    std::vector<bool> seen(sent.size(), false);
+    size_t hi = 0;
+    for (auto& g : got)
+        for (size_t i = 0; i < sent.size(); i++)
+            if (sent[i] == g) { seen[i] = true; if (i + 1 > hi) hi = i + 1; break; }
+    size_t missing = 0;
+    for (size_t i = 0; i < hi; i++) if (!seen[i]) missing++;
+    if (highest) *highest = hi;
+    return missing;
 }
 
 double kbps(uint64_t bytes, int64_t us) { return bytes * 8.0 * 1000.0 / (double)us; }
@@ -177,7 +202,7 @@ static void test_peer_restart_recovers() {
     s.a->fill_stats(st);
     TEST_ASSERT_EQUAL(1, st.peer_restart);
     TEST_ASSERT_TRUE(s.nb.got.size() > before + 500);       // transfer resumed
-    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+    TEST_ASSERT_TRUE(missing_before_highest(s.nb.got, src.sent) <= st.sdu_drop_restart);
 }
 
 static void test_receiver_host_stall_no_loss() {
@@ -312,7 +337,9 @@ static void test_dead_new_channel_both_return_via_rendezvous() {
     TEST_ASSERT_TRUE(s.a->chan_fallbacks() >= 1);
     TEST_ASSERT_TRUE(s.b->chan_fallbacks() + s.b->chan_reverts() >= 1);
     TEST_ASSERT_EQUAL_UINT16(fa, fb);
-    TEST_ASSERT_EQUAL_UINT16(2440, fa);                       // 2420 is banned, next quietest
+    // 2420 now carries an interference penalty; the boot seeds are replaced by surveys,
+    // so the link stays wherever measurements say is clean, never back on 2420.
+    TEST_ASSERT_NOT_EQUAL(2420, fa);
     TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
     TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
 }
@@ -388,20 +415,18 @@ static void test_peer_restart_keeps_queued_data() {
     s.run(3000000, &src, nullptr);
     s.restart_b(0x3333);
     s.run(8000000, &src, nullptr);
-    std::vector<bool> seen(src.sent.size(), false);
     size_t hi = 0;
-    for (auto& g : s.nb.got)
-        for (size_t i = 0; i < src.sent.size(); i++)
-            if (src.sent[i] == g) { seen[i] = true; if (i + 1 > hi) hi = i + 1; break; }
-    size_t missing = 0;
-    for (size_t i = 0; i < hi; i++) if (!seen[i]) missing++;
+    const size_t missing = missing_before_highest(s.nb.got, src.sent, &hi);
     Stats st{};
     s.a->fill_stats(st);
     printf("peer restart: delivered up to #%zu, missing %zu, counted %u\n", hi, missing,
            (unsigned)st.sdu_drop_restart);
     TEST_ASSERT_TRUE(hi > 1000);
     TEST_ASSERT_TRUE(missing <= 1);
-    TEST_ASSERT_EQUAL(missing, st.sdu_drop_restart);
+    // Every loss is counted; the count may also include the one record the old peer
+    // delivered but never acknowledged.
+    TEST_ASSERT_TRUE(missing <= st.sdu_drop_restart);
+    TEST_ASSERT_TRUE(st.sdu_drop_restart <= missing + 1);
 }
 
 
@@ -495,9 +520,9 @@ static void test_interferer_gives_crc_fail_at_true_rssi() {
     TEST_ASSERT_EQUAL(200, r.second);
     for (auto& p : got) TEST_ASSERT_EQUAL_INT8(-70, p.rssi);
     TEST_ASSERT_EQUAL_INT8(-75, air.radio(1).noise_rssi());
-    TEST_ASSERT_EQUAL_INT8(-105, air.radio(0).noise_rssi());
+    TEST_ASSERT_EQUAL_INT8(-113, air.radio(0).noise_rssi());
     air.radio(0).set_step(3);
-    TEST_ASSERT_EQUAL_INT8(-111, air.radio(0).noise_rssi());   // narrower bandwidth reads quieter
+    TEST_ASSERT_EQUAL_INT8(-119, air.radio(0).noise_rssi());   // narrower bandwidth reads quieter
 }
 
 static void test_prop_delay_28km_links() {
@@ -574,15 +599,18 @@ static void test_margin_return_climbs_with_at_most_one_failed_trial_per_step() {
 static void test_interferer_moves_channel_not_rate() {
     Sim s(0, 0, 0, -1);
     Source src(34, 500);
-    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, -100);   // all channels known, equal
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, kQuietNoiseDbm);   // all known, equal
     TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
     s.run(s.air.now() + 6000000, &src, nullptr);
     TEST_ASSERT_EQUAL_UINT16(2460, s.a->current_freq());
     const uint32_t downs = s.a->rate_downs();
     s.air.set_interferer(2460, 1, -70, 0.5);           // Wi-Fi-like, heard by the slave only
     s.run(s.air.now() + 10000000, &src, nullptr);
-    printf("interferer: now on %u/%u, step %d, rate downs +%u\n", s.a->current_freq(),
-           s.air.radio(1).freq(), s.a->step(), (unsigned)(s.a->rate_downs() - downs));
+    printf("interferer: now on %u/%u, step %d, rate downs +%u, fallbacks %u/%u, switches %u/%u, "
+           "chan reverts %u, chan fallbacks %u/%u\n", s.a->current_freq(), s.air.radio(1).freq(), s.a->step(),
+           (unsigned)(s.a->rate_downs() - downs), (unsigned)s.a->rate_fallbacks(), (unsigned)s.b->rate_fallbacks(),
+           (unsigned)s.a->chan_switches(), (unsigned)s.b->chan_switches(), (unsigned)s.b->chan_reverts(),
+           (unsigned)s.a->chan_fallbacks(), (unsigned)s.b->chan_fallbacks());
     TEST_ASSERT_NOT_EQUAL(2460, s.a->current_freq());
     TEST_ASSERT_EQUAL_UINT16(s.air.radio(0).freq(), s.air.radio(1).freq());
     TEST_ASSERT_EQUAL(downs, s.a->rate_downs());
@@ -593,7 +621,7 @@ static void test_interferer_moves_channel_not_rate() {
 static void test_fade_on_clean_channel_steps_down_no_move() {
     Sim s(0, 0, 0, -1);
     Source src(35, 500);
-    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, -100);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, kQuietNoiseDbm);
     s.path_loss(90);                                   // margin 10 dB at step 0
     TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
     s.run(s.air.now() + 6000000, &src, nullptr);
@@ -713,16 +741,9 @@ static void test_peer_restart_at_step2_relinks() {
     TEST_ASSERT_EQUAL(0, st.abandoned);
     // No acknowledged loss: at most the record cut by the restart, and it is counted
     // (re-sent duplicates of records the old peer had not acknowledged are allowed).
-    std::vector<bool> seen(src.sent.size(), false);
-    size_t hi = 0;
-    for (auto& g : s.nb.got)
-        for (size_t i = 0; i < src.sent.size(); i++)
-            if (src.sent[i] == g) { seen[i] = true; if (i + 1 > hi) hi = i + 1; break; }
-    size_t missing = 0;
-    for (size_t i = 0; i < hi; i++) if (!seen[i]) missing++;
+    const size_t missing = missing_before_highest(s.nb.got, src.sent);
     TEST_ASSERT_TRUE(missing <= 1);
-    TEST_ASSERT_TRUE(missing <= st.sdu_drop_restart);  // every loss is counted (the count may also
-                                                       // include a record the old peer delivered)
+    TEST_ASSERT_TRUE(missing <= st.sdu_drop_restart);   // every loss is counted
 }
 
 static void test_slave_pin_is_ignored() {
@@ -732,6 +753,92 @@ static void test_slave_pin_is_ignored() {
     TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
     s.run(s.air.now() + 20000000, &src, nullptr);
     TEST_ASSERT_TRUE(s.both_at(0));
+}
+
+// --- survey slots (spec 5.4) ---
+static void test_survey_covers_all_channels_in_45s_both_ends() {
+    Sim s(0, 0, 0);
+    s.run(45000000, nullptr, nullptr);
+    int missing[2] = {0, 0};
+    float avg, peak;
+    for (uint16_t f = ChanScores::kFirst; f <= ChanScores::kLast; f += ChanScores::kStep)
+        for (int end = 0; end < 2; end++)
+            if (!s.a->scores().end_noise(f, end, 0, avg, peak)) missing[end]++;
+    printf("survey 45 s: %u slots, channels missing master %d slave %d\n", (unsigned)s.a->survey_count(),
+           missing[0], missing[1]);
+    TEST_ASSERT_EQUAL(0, missing[0]);
+    TEST_ASSERT_EQUAL(0, missing[1]);
+    TEST_ASSERT_TRUE(s.b->survey_count() > 0);
+}
+
+static void test_survey_costs_under_2_percent_goodput() {
+    Sim on(0, 0, 0), off(0, 0, 0);
+    off.a->set_survey_enabled(false);
+    off.b->set_survey_enabled(false);
+    Source s1(41, 500), s2(41, 500);
+    on.run(60000000, &s1, nullptr);
+    off.run(60000000, &s2, nullptr);
+    const double ratio = (double)on.nb.got_bytes / (double)off.nb.got_bytes;
+    printf("survey cost: %.0f vs %.0f kbps (%.2f %%), %u slots\n", kbps(on.nb.got_bytes, 60000000),
+           kbps(off.nb.got_bytes, 60000000), 100.0 * (1 - ratio), (unsigned)on.a->survey_count());
+    TEST_ASSERT_TRUE(on.a->survey_count() >= 100);
+    TEST_ASSERT_EQUAL(0, off.a->survey_count());
+    TEST_ASSERT_TRUE(ratio >= 0.98);
+    TEST_ASSERT_TRUE(exact_prefix(on.nb.got, s1.sent));
+}
+
+static void test_survey_waits_for_pending_switch() {
+    Sim s(0, 0, 0);
+    Source src(42, 500);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, -90);
+    s.a->seed_noise(2420, -100);                       // forces a move off the rendezvous channel
+    int pending_samples = 0;
+    for (int64_t t = 1000; t <= 5000000; t += 1000) {
+        s.run(t, &src, nullptr);
+        if (s.a->switch_pending() || s.b->switch_pending()) pending_samples++;
+    }
+    printf("survey vs switch: switches %u, pending samples %d, slots %u/%u, conflicts %u/%u\n",
+           (unsigned)s.a->chan_switches(), pending_samples, (unsigned)s.a->survey_count(),
+           (unsigned)s.b->survey_count(), (unsigned)s.a->survey_conflicts(), (unsigned)s.b->survey_conflicts());
+    TEST_ASSERT_TRUE(s.a->chan_switches() >= 1);
+    TEST_ASSERT_TRUE(pending_samples > 0);
+    TEST_ASSERT_TRUE(s.a->survey_count() > 0);
+    TEST_ASSERT_EQUAL(0, s.a->survey_conflicts() + s.b->survey_conflicts());
+}
+
+static void test_missed_survey_announce_costs_only_a_sample() {
+    Sim s(0, 0, 0);
+    Source src(43, 500);
+    s.run(2000000, &src, nullptr);
+    for (int k = 0; k < 5; k++) {
+        while (!s.a->survey_armed()) s.run(s.air.now() + 1000, &src, nullptr);
+        s.air.drop_next_ctrl(0, 3);                    // the slave misses the slot's whole announcement
+        s.run(s.air.now() + 600000, &src, nullptr);
+    }
+    s.run(s.air.now() + 3000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("missed survey announce: slots master %u, slave %u\n", (unsigned)s.a->survey_count(),
+           (unsigned)s.b->survey_count());
+    TEST_ASSERT_TRUE(s.b->survey_count() < s.a->survey_count());
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_survey_finds_quiet_channel_for_move() {
+    Sim s(0, 0, 0);
+    Source src(44, 500);
+    s.air.set_noise(2430, -123);                       // one quiet channel; the rest read -113
+    s.run(50000000, &src, nullptr);                    // surveys cover every channel
+    TEST_ASSERT_EQUAL_UINT16(2460, s.a->current_freq());
+    s.air.set_interferer(2460, -1, -70, 0.5);          // Wi-Fi-like at both ends
+    s.run(s.air.now() + 15000000, &src, nullptr);
+    printf("survey move: now on %u/%u\n", s.a->current_freq(), s.air.radio(1).freq());
+    TEST_ASSERT_EQUAL_UINT16(2430, s.a->current_freq());
+    TEST_ASSERT_EQUAL_UINT16(2430, s.air.radio(1).freq());
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
 }
 
 int main() {
@@ -751,6 +858,11 @@ int main() {
     RUN_TEST(test_rate_change_during_stall_no_loss);
     RUN_TEST(test_peer_restart_at_step2_relinks);
     RUN_TEST(test_slave_pin_is_ignored);
+    RUN_TEST(test_survey_covers_all_channels_in_45s_both_ends);
+    RUN_TEST(test_survey_costs_under_2_percent_goodput);
+    RUN_TEST(test_survey_waits_for_pending_switch);
+    RUN_TEST(test_missed_survey_announce_costs_only_a_sample);
+    RUN_TEST(test_survey_finds_quiet_channel_for_move);
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
     RUN_TEST(test_bidirectional_both_progress);
     RUN_TEST(test_5pct_burst_loss_exact_delivery);

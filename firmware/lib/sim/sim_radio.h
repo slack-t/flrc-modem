@@ -8,6 +8,8 @@
 
 class SimAir;
 
+constexpr int8_t kQuietNoiseDbm = -113;   // noise reading of a quiet channel at step 0
+
 // RadioPort double: two of these talk through ChannelSim in virtual time.
 // tx_burst advances the shared clock by the airtime of each packet; a packet
 // reaches the peer at its end time, only if both are on the same frequency.
@@ -52,6 +54,8 @@ public:
     void set_noise(uint16_t mhz, int8_t rssi) { noise_.push_back({mhz, rssi}); }
     // Loses the next `n` data packets sent by side `from` (control packets pass).
     void drop_next_data(int from, uint32_t n) { drop_data_[from] = n; }
+    // Loses the next `n` control packets sent by side `from`.
+    void drop_next_ctrl(int from, uint32_t n) { drop_ctrl_[from] = n; }
     // Signal model: packets sent by `from` arrive at 0 dBm − db (default 70 dB: −70 dBm).
     // Loss rises steeply as the signal nears the receiving step's sensitivity.
     void set_path_loss_db(int from, double db) { path_loss_[from] = db; }
@@ -67,6 +71,7 @@ public:
 private:
     friend class SimRadio;
     uint32_t drop_data_[2] = {0, 0};
+    uint32_t drop_ctrl_[2] = {0, 0};
     MacTiming t_;
     int64_t now_ = 0;
     ChannelSim ch_[2];

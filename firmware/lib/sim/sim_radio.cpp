@@ -13,8 +13,8 @@ size_t SimRadio::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_
         const bool ctrl = lens[i] == kCtrlLen;
         Control c;
         if (ctrl && decode_control(pkts[i], lens[i], c)) announced = c.burst_us;
-        else if (announced >= 0) actual += (int32_t)air_.t_.data_pkt_us;
-        air_.now_ += ctrl ? air_.t_.ctrl_pkt_us : air_.t_.data_pkt_us;
+        else if (announced >= 0) actual += (int32_t)phy_step(step_).data_pkt_us;
+        air_.now_ += ctrl ? phy_step(step_).ctrl_pkt_us : phy_step(step_).data_pkt_us;   // this step's airtime
         RxPacket p{};
         p.len = lens[i];
         memcpy(p.data, pkts[i], lens[i]);
@@ -23,6 +23,10 @@ size_t SimRadio::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_
         const bool bad = ok && freq_ == air_.bad_freq_ && air_.uni() < air_.bad_loss_;
         if (ok && !ctrl && air_.drop_data_[idx_] > 0) {
             air_.drop_data_[idx_]--;
+            ok = false;
+        }
+        if (ok && ctrl && air_.drop_ctrl_[idx_] > 0) {
+            air_.drop_ctrl_[idx_]--;
             ok = false;
         }
         const double sig = air_.signal_dbm(idx_);
@@ -59,7 +63,8 @@ int8_t SimRadio::noise_rssi() {
     for (auto& n : air_.noise_) if (n.mhz == freq_) return n.rssi;
     int8_t level;
     if (air_.interference(idx_, freq_, level)) return level;
-    return (int8_t)(-105 + phy_step(step_).noise_off_db);
+    // Quiet channel: below sensitivity − required SNR, so a clean link is sensitivity-limited.
+    return (int8_t)(kQuietNoiseDbm + phy_step(step_).noise_off_db);
 }
 
 bool SimAir::interference(int at, uint16_t mhz, int8_t& level) {

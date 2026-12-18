@@ -56,6 +56,11 @@ MacAction Mac::retime_burst(int64_t now_us) {
     return master_burst(now_us);
 }
 
+void Mac::reserve_gap_us(uint32_t us) {
+    if (state_ == M_WAIT) deadline_ += us;   // the next frame is already scheduled
+    else gap_us_ += us;
+}
+
 void Mac::apply_pending_timing() {
     if (!timing_pending_) return;
     t_ = pending_t_;
@@ -74,6 +79,8 @@ void Mac::schedule_next_frame(int64_t now_us, bool turnaround) {
     bool data = link_up_ && (my_queue_ > 0 || peer_queue_ > 0);
     int64_t next = data ? now_us + (turnaround ? t_.turnaround_us : 0)
                         : frame_start_ + t_.idle_cadence_us + (link_up_ ? 0 : jitter());
+    next += gap_us_;
+    gap_us_ = 0;
     deadline_ = next > now_us ? next : now_us;
 }
 

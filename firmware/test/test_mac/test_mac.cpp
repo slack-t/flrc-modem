@@ -293,6 +293,30 @@ static void test_reply_wait_includes_round_trip() {
                       m.next_deadline_us());
 }
 
+// A survey slot: the master's next frame starts `us` later than it otherwise would.
+static void test_reserve_gap_delays_next_frame() {
+    for (int busy = 0; busy < 2; busy++) {
+        Mac m(Role::MASTER, 10, 1, T);
+        m.set_my_queue(busy ? 100 : 0);
+        int64_t now = 0;
+        MacAction a = master_frame_after_reply(m, now, 0);   // link up; `a` goes out at `now`
+        for (int round = 0; round < 2; round++) {
+            const int64_t start = now;
+            if (round == 0) m.reserve_gap_us(3500);           // only this frame
+            const int64_t gap = round == 0 ? 3500 : 0;
+            now += T.ctrl_pkt_us + a.max_data_pkts * T.data_pkt_us;
+            m.on_burst_done(now);
+            now += T.turnaround_us + T.ctrl_pkt_us;
+            m.on_control(ctrl_from(false, 2, 20, 0, 0, 0, true), now);
+            const int64_t want = busy ? now + T.turnaround_us + gap : start + T.idle_cadence_us + gap;
+            TEST_ASSERT_EQUAL((double)want, (double)m.next_deadline_us());
+            now = m.next_deadline_us();
+            a = m.on_tick(now);
+            TEST_ASSERT_EQUAL(MacAction::TX_BURST, a.kind);
+        }
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_master_idle_beacons_every_50ms);
@@ -315,5 +339,6 @@ int main() {
     RUN_TEST(test_data_flows_once_link_up);
     RUN_TEST(test_set_timing_applies_at_frame_boundary);
     RUN_TEST(test_reply_wait_includes_round_trip);
+    RUN_TEST(test_reserve_gap_delays_next_frame);
     return UNITY_END();
 }
