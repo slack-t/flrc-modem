@@ -6,7 +6,7 @@ enum class Role { MASTER, SLAVE, AUTO };
 
 // Airtimes measured on the bench (hil/results/2026-12-16-radio.md), with margin.
 struct MacTiming {
-    uint32_t data_pkt_us = 1360, ctrl_pkt_us = 650, turnaround_us = 150, max_frame_us = 20000,
+    uint32_t data_pkt_us = 1360, ctrl_pkt_us = 750, turnaround_us = 150, max_frame_us = 20000,
              idle_cadence_us = 50000, slave_sync_timeout_us = 200000, link_down_us = 1000000,
              rendezvous_after_us = 3000000, reply_slack_us = 2000, beacon_jitter_us = 10000;
     uint32_t prop_us = 0;              // one-way propagation delay
@@ -17,7 +17,7 @@ struct MacAction {
     enum Kind { NONE, TX_BURST } kind = NONE;
     uint16_t max_data_pkts = 0;
     // Filled: last, session, frame, is_master, link_up, burst_us (for max_data_pkts),
-    // grant_us, queue_pkts, mac_lo, chan_cmd = none. The link fills ARQ/quality
+    // grant_us, queue_pkts, mac_lo, sw_kind = none, survey = none. The link fills ARQ/quality
     // fields and corrects burst_us/last to the packets it actually sends.
     Control ctrl{};
 };
@@ -62,7 +62,7 @@ private:
     State state_;
     uint16_t frame_ = 0;
     uint16_t my_queue_ = 0, peer_queue_ = 0;
-    uint16_t grant_us_ = 0;          // slave: airtime granted by the master
+    uint32_t grant_us_ = 0;          // slave: airtime granted by the master
     int64_t frame_start_ = 0;
     int64_t deadline_ = 0;           // state-specific: frame start, reply timeout, our turn
     int64_t last_peer_rx_ = INT64_MIN / 2;

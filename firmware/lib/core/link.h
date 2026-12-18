@@ -66,7 +66,7 @@ private:
     int8_t peer_rssi_ = 0;
     uint8_t peer_per_q8_ = 0;        // loss of the peer's last complete burst
     uint8_t my_per_q8_ = 0;          // what the peer reports about our bursts
-    // Channel management. The master decides; the slave follows chan_cmd.
+    // Channel management. The master decides; the slave follows sw_kind/sw_arg.
     ChanMgr chan_;
     uint16_t freq_;
     bool sw_pending_ = false;        // a switch is announced (master) or received (slave)

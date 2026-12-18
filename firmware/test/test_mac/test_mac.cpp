@@ -17,7 +17,7 @@ static Control ctrl_from(bool master, uint16_t session, uint32_t mac, uint16_t b
     c.grant_us = grant_us;
     c.queue_pkts = queue;
     c.last = last;
-    c.chan_cmd = kChanNone;
+    c.sw_kind = SwKind::NONE;
     return c;
 }
 

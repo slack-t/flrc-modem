@@ -20,7 +20,9 @@ Control Mac::base_ctrl() const {
     c.link_up = link_up_;
     c.queue_pkts = my_queue_;
     c.mac_lo = my_mac_;
-    c.chan_cmd = kChanNone;
+    c.sw_kind = SwKind::NONE;
+    c.survey_chan = kChanNone;
+    c.survey_res_chan = kChanNone;
     return c;
 }
 
@@ -81,8 +83,8 @@ MacAction Mac::master_burst(int64_t now_us) {
     a.kind = MacAction::TX_BURST;
     a.max_data_pkts = (uint16_t)nm;
     a.ctrl = base_ctrl();
-    a.ctrl.burst_us = (uint16_t)(nm * t_.data_pkt_us);
-    a.ctrl.grant_us = (uint16_t)(t_.ctrl_pkt_us + ns * t_.data_pkt_us);
+    a.ctrl.burst_us = (uint32_t)(nm * t_.data_pkt_us);
+    a.ctrl.grant_us = (uint32_t)(t_.ctrl_pkt_us + ns * t_.data_pkt_us);
     a.ctrl.last = nm == 0;
     grant_us_ = a.ctrl.grant_us;
     return a;
@@ -96,7 +98,7 @@ MacAction Mac::slave_burst() {
     a.kind = MacAction::TX_BURST;
     a.max_data_pkts = (uint16_t)n;
     a.ctrl = base_ctrl();
-    a.ctrl.burst_us = (uint16_t)(n * t_.data_pkt_us);
+    a.ctrl.burst_us = (uint32_t)(n * t_.data_pkt_us);
     a.ctrl.last = n == 0;
     return a;
 }

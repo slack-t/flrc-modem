@@ -21,11 +21,12 @@ void Link::tune(uint16_t mhz, int64_t now_us) {
 
 // Master: announce, repeat and execute a switch. Slave: echo what it was told.
 void Link::channel_plan(Control& c, int64_t now_us) {
-    c.chan_cmd = kChanNone;
+    c.sw_kind = SwKind::NONE;
     if (!c.is_master) {
         if (sw_pending_) {
-            c.chan_cmd = (uint8_t)(sw_to_ - 2400);
-            c.chan_at = sw_at_;
+            c.sw_kind = SwKind::CHANNEL;
+            c.sw_arg = (uint8_t)(sw_to_ - 2400);
+            c.sw_at = sw_at_;
         }
         return;
     }
@@ -43,8 +44,9 @@ void Link::channel_plan(Control& c, int64_t now_us) {
         sw_at_ = (uint16_t)(c.frame + kAnnounceFrames);
     }
     if (sw_pending_) {
-        c.chan_cmd = (uint8_t)(sw_to_ - 2400);
-        c.chan_at = sw_at_;
+        c.sw_kind = SwKind::CHANNEL;
+        c.sw_arg = (uint8_t)(sw_to_ - 2400);
+        c.sw_at = sw_at_;
     }
 }
 
@@ -123,15 +125,16 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
         if (awaiting_reply_ && last_sent_)
             chan_.on_burst_result(last_sent_, (c.per_q8 * last_sent_ + 127) / 255);
         awaiting_reply_ = false;
-        if (sw_pending_ && c.chan_cmd == (uint8_t)(sw_to_ - 2400) && c.chan_at == sw_at_)
+        if (sw_pending_ && c.sw_kind == SwKind::CHANNEL && c.sw_arg == (uint8_t)(sw_to_ - 2400) &&
+            c.sw_at == sw_at_)
             sw_echoed_ = true;
     } else if (mac_.role() == Role::SLAVE && c.is_master) {
         can_revert_ = false;                           // the master is here
-        if (c.chan_cmd != kChanNone) {
+        if (c.sw_kind == SwKind::CHANNEL) {
             if (!sw_pending_) sw_sync_losses_ = mac_.sync_losses();
             sw_pending_ = true;
-            sw_to_ = (uint16_t)(2400 + c.chan_cmd);
-            sw_at_ = c.chan_at;
+            sw_to_ = (uint16_t)(2400 + c.sw_arg);
+            sw_at_ = c.sw_at;
         } else {
             sw_pending_ = false;
         }
@@ -186,7 +189,7 @@ void Link::send_burst(const MacAction& a, int64_t now_us) {
     if (c.is_master && mac_.link_up() && awaiting_reply_)
         chan_.on_burst_result(1, 1);               // the slave's reply never came
     channel_plan(c, now_us);
-    c.burst_us = (uint16_t)(n * mac_.timing().data_pkt_us);
+    c.burst_us = (uint32_t)(n * mac_.timing().data_pkt_us);
     c.last = n == 0;
     rx_.fill_ack(c.ack_base, c.sack);
     c.discard_to = tx_.discard_to();
