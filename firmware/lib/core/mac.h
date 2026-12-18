@@ -9,6 +9,8 @@ struct MacTiming {
     uint32_t data_pkt_us = 1360, ctrl_pkt_us = 650, turnaround_us = 150, max_frame_us = 20000,
              idle_cadence_us = 50000, slave_sync_timeout_us = 200000, link_down_us = 1000000,
              rendezvous_after_us = 3000000, reply_slack_us = 2000, beacon_jitter_us = 10000;
+    uint32_t prop_us = 0;              // one-way propagation delay
+    uint32_t peer_heard_us = 150000;   // ARQ give-up limits run only while the peer was heard this recently
 };
 
 struct MacAction {
