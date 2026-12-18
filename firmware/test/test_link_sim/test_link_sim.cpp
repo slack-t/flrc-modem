@@ -687,6 +687,21 @@ static void test_margin_return_climbs_with_at_most_one_failed_trial_per_step() {
     TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
 }
 
+static void test_climb_that_loses_the_link_counts_as_failed() {
+    // Review 2026-12-18: the fall-back to the slowest step cleared the trial before the
+    // policy saw it, so a dead faster step was retried every ~30 s with no hold-off.
+    Sim s(0, 0, 0, -1);
+    s.air.set_dead_step(1, 0);            // the slave cannot be heard at step 0
+    Source src(33, 500);
+    s.run(s.air.now() + 300000000, &src, nullptr);   // 5 min
+    printf("dead step 0: fallbacks %u, failed trials %u\n", (unsigned)s.a->rate_fallbacks(),
+           (unsigned)s.a->rate_up_fails());
+    TEST_ASSERT_TRUE(s.a->rate_up_fails() >= 1);
+    // Hold-off doubles from 60 s: at most 3 tries in 5 min (0, 60, 180 s).
+    TEST_ASSERT_TRUE(s.a->rate_fallbacks() <= 3);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
 static void test_interferer_moves_channel_not_rate() {
     Sim s(0, 0, 0, -1);
     Source src(34, 500);
@@ -941,6 +956,7 @@ int main() {
     RUN_TEST(test_strong_signal_climbs_to_step0_and_stays);
     RUN_TEST(test_margin_drop_steps_down_no_loss);
     RUN_TEST(test_margin_return_climbs_with_at_most_one_failed_trial_per_step);
+    RUN_TEST(test_climb_that_loses_the_link_counts_as_failed);
     RUN_TEST(test_interferer_moves_channel_not_rate);
     RUN_TEST(test_fast_climb_survives_first_link_channel_move);
     RUN_TEST(test_fast_climb_after_both_boards_rebuild_apart);

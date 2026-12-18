@@ -68,6 +68,8 @@ public:
         interferers_.push_back({mhz, at, level_dbm, duty});
     }
     void set_prop_delay_us(uint32_t us) { prop_us_ = us; }
+    // Packets sent by `from` at `step` never arrive (a step the margin estimate overrates).
+    void set_dead_step(int from, int step) { dead_step_[from] = step; }
 
 private:
     friend class SimRadio;
@@ -79,6 +81,7 @@ private:
     SimRadio radios_[2];
     uint16_t bad_freq_ = 0;
     double bad_loss_ = 0;
+    int dead_step_[2] = {-1, -1};
     std::mt19937 rng_{99};
     struct Noise { uint16_t mhz; int8_t rssi; };
     std::vector<Noise> noise_;

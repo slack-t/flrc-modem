@@ -170,8 +170,8 @@ void Link::channel_housekeeping(int64_t now_us) {
     if (!fixed_ && radio_.step() != kSlowestStep &&
         now_us - last_ctrl_us_ > (int64_t)t.slave_sync_timeout_us + (int64_t)t.idle_cadence_us) {
         sw_pending_ = sw_echoed_ = want_rate_ = want_chan_ = can_revert_rate_ = false;
+        policy_.on_link_lost_to_slowest(now_us);   // first: it fails a running trial
         apply_step(kSlowestStep, now_us, false);
-        policy_.on_link_lost_to_slowest(now_us);
         rate_fallback_++;
     }
     if (mac_.in_rendezvous()) from_rdv_ = true;
