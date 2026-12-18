@@ -30,6 +30,9 @@ class LinkPolicy {
 public:
     // Thresholds (starting values; tuned in simulation and on the bench).
     static constexpr int kDownMarginDb = 3, kStrongMarginDb = 6, kUpMarginDb = 8;
+    // Loss at or above this margin is interference: a slower step (3-9 dB more
+    // sensitivity) cannot help, so it never steps the rate down (bench 2026-12-18).
+    static constexpr int kLossDownMarginDb = 10;
     static constexpr int kLossPct = 5, kCleanLossPct = 1, kMinPkts = 20;
     static constexpr int64_t kCleanUs = 10000000, kNoUpAfterDownUs = 60000000,
                              kTrialUs = 5000000, kSettleUs = 1000000;

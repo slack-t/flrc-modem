@@ -86,16 +86,45 @@ static void test_strong_crc_failures_move_channel() {
     TEST_ASSERT_EQUAL(Act::CHANNEL, d.act);
 }
 
-static void test_interference_without_better_channel_steps_down() {
-    ChanScores c(2460);
+static LinkPolicy* no_better_channel(ChanScores& c) {
     fill_scores(c, -100);
     for (uint16_t f = 2402; f <= 2480; f += 2)
         if (f != kCur) { c.on_interference(f, 0); c.on_interference(f, 0); }   // all others worse
-    LinkPolicy p(c);
-    p.on_rate_applied(0, false, 0);
-    Decision d = p.evaluate(in_both(dq(-85, kLoss10, 204), 0), 2 * kS);
+    LinkPolicy* p = new LinkPolicy(c);
+    p->on_rate_applied(0, false, 0);
+    return p;
+}
+
+static void test_interference_without_better_channel_stays_when_strong() {
+    // Bench 2026-12-18: Wi-Fi loss at ~28 dB margin stepped the rate down, which cannot
+    // help. Above 10 dB of margin, loss keeps the rate (the ARQ resends).
+    ChanScores c(2460);
+    LinkPolicy* p = no_better_channel(c);
+    Decision d = p->evaluate(in_both(dq(-85, kLoss10, 204), 0), 2 * kS);   // margin 15
+    TEST_ASSERT_EQUAL(Act::NONE, d.act);
+    TEST_ASSERT_EQUAL_UINT32(0, p->rate_downs());
+    delete p;
+}
+
+static void test_loss_near_the_limit_still_steps_down() {
+    ChanScores c(2460);
+    LinkPolicy* p = no_better_channel(c);
+    Decision d = p->evaluate(in_both(dq(-91, kLoss10, 204), 0), 2 * kS);   // margin 9
     TEST_ASSERT_EQUAL(Act::RATE_DOWN, d.act);
     TEST_ASSERT_EQUAL(1, d.step);
+    delete p;
+}
+
+static void test_missing_packets_at_strong_signal_move_channel() {
+    // Wi-Fi bursts mostly wipe out whole packets (missing, not CRC failures).
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(0, false, 0);
+    Decision d = p.evaluate(in_both(dq(-80, kLoss10, 0), 0), 2 * kS);      // margin 20, no CRC share
+    TEST_ASSERT_EQUAL(Act::CHANNEL, d.act);
+    TEST_ASSERT_TRUE(d.interference);
+    TEST_ASSERT_EQUAL_UINT32(0, p.rate_downs());
 }
 
 static void test_slowest_step_tries_channel_else_stays() {
@@ -247,7 +276,9 @@ int main() {
     RUN_TEST(test_weak_signal_steps_down_not_channel);
     RUN_TEST(test_interference_moves_channel_even_when_weak);
     RUN_TEST(test_strong_crc_failures_move_channel);
-    RUN_TEST(test_interference_without_better_channel_steps_down);
+    RUN_TEST(test_interference_without_better_channel_stays_when_strong);
+    RUN_TEST(test_loss_near_the_limit_still_steps_down);
+    RUN_TEST(test_missing_packets_at_strong_signal_move_channel);
     RUN_TEST(test_slowest_step_tries_channel_else_stays);
     RUN_TEST(test_step_up_after_10s_clean_with_8db_margin);
     RUN_TEST(test_failed_trial_returns_one_step_and_doubles_holdoff);

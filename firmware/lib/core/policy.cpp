@@ -158,7 +158,8 @@ Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
     }
 
     // Rule 1: interference.
-    if (loss && (in.m_noise_raised || in.s_noise_raised || (margin >= kStrongMarginDb && strong_crc))) {
+    if (loss && (in.m_noise_raised || in.s_noise_raised || (margin >= kStrongMarginDb && strong_crc) ||
+                 margin >= kLossDownMarginDb)) {
         scores_.on_interference(in.chan_mhz, now);
         chan_interference_++;
         uint16_t to;
@@ -169,8 +170,8 @@ Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
             return d;
         }
     }
-    // Rule 2: weak signal, or loss that rule 1 did not take.
-    if (margin < kDownMarginDb || loss) {
+    // Rule 2: weak signal, or loss near the limit that rule 1 did not take.
+    if (margin < kDownMarginDb || (loss && margin < kLossDownMarginDb)) {
         if (in.step < kSlowestStep && pin_ < 0) {
             d.act = Act::RATE_DOWN;
             d.step = (uint8_t)(in.step + 1);
