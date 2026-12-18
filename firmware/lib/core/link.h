@@ -93,6 +93,10 @@ private:
     void do_survey(int end, int64_t now_us);
     void slave_move(int64_t now_us);
     void channel_housekeeping(int64_t now_us);
+    // Unlinked: listen at step 0 for kV1ProbeUs every kV1ProbeEveryUs, so a v1 board
+    // (1.3 Mbaud only) shows up in pkt_unknown instead of failing silently.
+    void v1_probe(int64_t now_us);
+    static constexpr int64_t kV1ProbeEveryUs = 5000000, kV1ProbeUs = 70000;
     void evaluate(int64_t now_us);          // every kEvalUs: quality windows and the policy
     void reset_quality();
 
@@ -151,6 +155,8 @@ private:
     bool can_revert_rate_ = false;   // slave: changed rate, master not heard at the new one yet
     int prev_step_ = 0;
     int64_t revert_deadline_ = 0;
+    bool v1_probe_ = false;
+    int64_t v1_probe_next_ = kV1ProbeEveryUs, v1_probe_end_ = 0;
     uint32_t rate_up_ = 0, rate_down_ = 0, rate_revert_ = 0, rate_fallback_ = 0;
     uint16_t loss_pm_ = 0;
     uint16_t freq_;

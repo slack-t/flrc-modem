@@ -702,6 +702,40 @@ static void test_climb_that_loses_the_link_counts_as_failed() {
     TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
 }
 
+static void test_v1_peer_is_counted_while_unlinked() {
+    // Review 2026-12-18: a v1 board beacons at 1.3 Mbaud (step 0) while v2 rendezvous
+    // listens at step 3, so neither hears the other and pkt_unknown stayed 0. A v2
+    // board that is not linked must listen at step 0 now and then and count it.
+    Sim s(0, 0, 0, -1);
+    SimRadio& v1 = s.air.radio(1);
+    v1.set_step(0);
+    v1.set_freq(2460);
+    uint8_t beacon[41] = {0x00};                    // v1 control: type CONTROL, version byte 1
+    beacon[1] = 1;
+    const uint8_t* pk[1] = {beacon};
+    const uint8_t len[1] = {41};
+    int64_t next_beacon = 0;
+    Link& a = *s.a;
+    while (s.air.now() < 20000000) {
+        int64_t t = a.next_deadline_us();
+        if (next_beacon < t) t = next_beacon;
+        if (s.air.radio(0).next_arrival() < t) t = s.air.radio(0).next_arrival();
+        s.air.advance_to(t);
+        if (s.air.now() >= next_beacon) {
+            v1.tx_burst(pk, len, 1);
+            next_beacon = s.air.now() + 50000;
+            v1.flush();
+        }
+        if (s.air.radio(0).next_arrival() <= s.air.now()) a.on_radio_event(s.air.now());
+        if (a.next_deadline_us() <= s.air.now()) a.on_tick(s.air.now());
+    }
+    Stats st{};
+    a.fill_stats(st);
+    printf("v1 peer: pkt_unknown %u\n", (unsigned)st.pkt_unknown);
+    TEST_ASSERT_TRUE(st.pkt_unknown >= 2);
+    TEST_ASSERT_FALSE(a.mac().link_up());
+}
+
 static void test_interferer_moves_channel_not_rate() {
     Sim s(0, 0, 0, -1);
     Source src(34, 500);
@@ -957,6 +991,7 @@ int main() {
     RUN_TEST(test_margin_drop_steps_down_no_loss);
     RUN_TEST(test_margin_return_climbs_with_at_most_one_failed_trial_per_step);
     RUN_TEST(test_climb_that_loses_the_link_counts_as_failed);
+    RUN_TEST(test_v1_peer_is_counted_while_unlinked);
     RUN_TEST(test_interferer_moves_channel_not_rate);
     RUN_TEST(test_fast_climb_survives_first_link_channel_move);
     RUN_TEST(test_fast_climb_after_both_boards_rebuild_apart);

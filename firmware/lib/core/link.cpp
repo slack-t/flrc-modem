@@ -140,6 +140,26 @@ void Link::switch_after_tx(uint16_t frame, int64_t now_us) {
     if (frame_reached((uint16_t)(frame + 1), sw_at_)) slave_move(now_us);
 }
 
+void Link::v1_probe(int64_t now_us) {
+    if (v1_probe_) {
+        if (now_us < v1_probe_end_ && !mac_.link_up()) return;
+        v1_probe_ = false;
+        radio_.set_step(kSlowestStep);
+        radio_.start_rx();
+        return;
+    }
+    if (fixed_ || mac_.link_up() || radio_.step() != kSlowestStep) {
+        v1_probe_next_ = now_us + kV1ProbeEveryUs;      // only after 5 s without a link
+        return;
+    }
+    if (now_us < v1_probe_next_) return;
+    v1_probe_ = true;
+    v1_probe_end_ = now_us + kV1ProbeUs;
+    v1_probe_next_ = now_us + kV1ProbeEveryUs;
+    radio_.set_step(0);
+    radio_.start_rx();
+}
+
 void Link::channel_housekeeping(int64_t now_us) {
     const bool up = mac_.link_up();
     if (was_up_ && !up)
@@ -170,7 +190,7 @@ void Link::channel_housekeeping(int64_t now_us) {
     }
     // Peer silent at a faster step: both ends drop to the slowest step on this channel.
     const MacTiming& t = mac_.timing();
-    if (!fixed_ && radio_.step() != kSlowestStep &&
+    if (!fixed_ && !v1_probe_ && radio_.step() != kSlowestStep &&
         now_us - last_ctrl_us_ > (int64_t)t.slave_sync_timeout_us + (int64_t)t.idle_cadence_us) {
         sw_pending_ = sw_echoed_ = want_rate_ = want_chan_ = can_revert_rate_ = false;
         policy_.on_link_lost_to_slowest(now_us);   // first: it fails a running trial
@@ -264,7 +284,9 @@ void Link::do_survey(int end, int64_t now_us) {
 
 int64_t Link::next_deadline_us() const {
     int64_t d = mac_.next_deadline_us();
-    if (!fixed_ && radio_.step() != kSlowestStep) {
+    if (v1_probe_ && v1_probe_end_ < d) d = v1_probe_end_;
+    if (!fixed_ && !v1_probe_ && !mac_.link_up() && v1_probe_next_ < d) d = v1_probe_next_;
+    if (!fixed_ && !v1_probe_ && radio_.step() != kSlowestStep) {
         const MacTiming& t = mac_.timing();
         const int64_t fb = last_ctrl_us_ + (int64_t)t.slave_sync_timeout_us + (int64_t)t.idle_cadence_us + 1;
         if (fb < d) d = fb;
@@ -450,6 +472,7 @@ void Link::on_tick(int64_t now_us) {
     if (survey_due_ && mac_.role() == Role::MASTER &&
         (mac_.master_between_frames() || a.kind == MacAction::TX_BURST))
         do_survey(0, now_us);          // the reply never came: survey before the next frame
+    v1_probe(now_us);
     channel_housekeeping(now_us);      // after the MAC has applied its timeouts
     if (now_us >= next_eval_) evaluate(now_us);
     if (a.kind == MacAction::TX_BURST) send_burst(a, now_us);
