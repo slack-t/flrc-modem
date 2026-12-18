@@ -3,6 +3,7 @@
 #include "driver/gpio.h"
 #include "esp_timer.h"
 #include "host_task.h"
+#include "phy_step.h"
 
 namespace {
 constexpr int PIN_SCK = 5, PIN_MISO = 3, PIN_MOSI = 6, PIN_NSS = 7, PIN_RST = 8, PIN_BUSY = 36,
@@ -193,7 +194,7 @@ bool Sx1280::apply_config() {
     cmd1(OP_SET_PKT_TYPE, 0x03);      // FLRC
     set_freq(cfg_.freq_mhz);
     set_buf_base(0x00, 0x00);
-    const uint8_t mp[3] = {0x45 /* 1.3 Mbaud */, cr_code(cfg_.cr), 0x20 /* BT 0.5 */};
+    const uint8_t mp[3] = {phy_step(step_).mod_param1, cr_code(cfg_.cr), 0x20 /* BT 0.5 */};
     cmd(OP_SET_MOD_PARAMS, mp, 3);
     pkt_len_ = 0;
     set_payload_len(kMaxLen);
@@ -213,6 +214,14 @@ bool Sx1280::apply_config() {
     cmd1(OP_SET_AUTO_FS, 0x01);
     clr_irq(IRQ_ALL);
     return !busy_fault_;
+}
+
+void Sx1280::set_step(int step) {
+    step_ = step < 0 || step >= kStepCount ? kSlowestStep : step;
+    cmd1(OP_SET_STANDBY, 0x00);
+    const uint8_t mp[3] = {phy_step(step_).mod_param1, cr_code(cfg_.cr), 0x20 /* BT 0.5 */};
+    cmd(OP_SET_MOD_PARAMS, mp, 3);
+    start_rx();
 }
 
 void Sx1280::recover() {

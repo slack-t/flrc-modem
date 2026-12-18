@@ -42,6 +42,10 @@ public:
     uint32_t peer_restarts() const { return peer_restarts_; }
     uint16_t frame() const { return frame_; }
     const MacTiming& timing() const { return t_; }
+    // New timing (rate step change). Takes effect at the next frame boundary: the
+    // master's next burst, the slave's next frame from the master, or at once while
+    // the slave is not synced.
+    void set_timing(const MacTiming& t);
 
 private:
     enum State { M_WAIT, M_TX, M_RX, S_LISTEN, S_WAIT_TURN, S_TX };
@@ -55,7 +59,11 @@ private:
     Control base_ctrl() const;
     uint32_t jitter();
 
+    void apply_pending_timing();
+
     MacTiming t_;
+    MacTiming pending_t_;
+    bool timing_pending_ = false;
     Role configured_;
     uint32_t my_mac_;
     uint16_t session_;

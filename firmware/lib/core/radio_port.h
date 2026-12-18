@@ -21,6 +21,9 @@ class RadioPort {
 public:
     virtual bool configure(const RadioConfig&) = 0;
     virtual void set_freq(uint16_t mhz) = 0;
+    // Rate step (phy_step.h), changed in place: frequency and power kept, ends in RX.
+    virtual void set_step(int step) = 0;
+    virtual int step() const = 0;
     // Continuous receive until the next transmission.
     virtual void start_rx() = 0;
     // Sends packets back to back, then returns to continuous RX. Returns the number sent.

@@ -6,6 +6,7 @@
 #include <random>
 #include <vector>
 #include "link.h"
+#include "phy_step.h"
 #include "session.h"
 #include "sim_radio.h"
 
@@ -52,18 +53,19 @@ struct Sim {
     SimAir air;
     Node na, nb;
     std::unique_ptr<Link> a, b;
-    Sim(double loss, double burst_start, uint32_t burst_len)
+    MacTiming t;
+    Sim(double loss, double burst_start, uint32_t burst_len, MacTiming tm = MacTiming{})
         : air(ChannelSim(1, loss, burst_start, burst_len, 0),
-              ChannelSim(2, loss, burst_start, burst_len, 0), MacTiming{}) {
+              ChannelSim(2, loss, burst_start, burst_len, 0), tm), t(tm) {
         na.air = nb.air = &air;
-        a.reset(new Link(air.radio(0), Role::MASTER, 10, 0x1111, Node::sink, &na));
-        b.reset(new Link(air.radio(1), Role::SLAVE, 20, 0x2222, Node::sink, &nb));
+        a.reset(new Link(air.radio(0), Role::MASTER, 10, 0x1111, Node::sink, &na, t));
+        b.reset(new Link(air.radio(1), Role::SLAVE, 20, 0x2222, Node::sink, &nb, t));
         a->set_clock(clock_fn, &air);
         b->set_clock(clock_fn, &air);
     }
     void restart_b(uint16_t session) {
         air.radio(1).flush();
-        b.reset(new Link(air.radio(1), Role::SLAVE, 20, session, Node::sink, &nb));
+        b.reset(new Link(air.radio(1), Role::SLAVE, 20, session, Node::sink, &nb, t));
         b->set_clock(clock_fn, &air);
     }
     // Runs until virtual time `until`, feeding the sources each step.
@@ -416,8 +418,92 @@ static void test_state_reports_required_keys() {
     TEST_ASSERT_EQUAL((double)s.nb.got_bytes, (double)key_value(sb, "delivered_bytes="));
 }
 
+// --- simulator signal model ---
+namespace {
+SimAir bare_air() { return SimAir(ChannelSim(1, 0, 0, 0, 0), ChannelSim(2, 0, 0, 0, 0), MacTiming{}); }
+
+// Sends n data packets from side 0 in bursts of 10; returns {crc_ok, crc_fail} seen by side 1.
+std::pair<int, int> send_data(SimAir& air, int n, std::vector<RxPacket>* keep = nullptr) {
+    static uint8_t pkt[kDataLen];
+    memset(pkt, 0, sizeof pkt);
+    pkt[0] = 0x40;
+    const uint8_t* ptrs[10];
+    uint8_t lens[10];
+    for (int i = 0; i < 10; i++) { ptrs[i] = pkt; lens[i] = kDataLen; }
+    int ok = 0, bad = 0;
+    for (int i = 0; i < n / 10; i++) {
+        air.radio(0).tx_burst(ptrs, lens, 10);
+        air.advance_to(air.now() + 1000);
+        RxPacket p;
+        while (air.radio(1).read_rx(p)) {
+            (p.crc_ok ? ok : bad)++;
+            if (keep) keep->push_back(p);
+        }
+    }
+    return {ok, bad};
+}
+}  // namespace
+
+static void test_step_mismatch_never_links() {
+    Sim s(0, 0, 0);
+    s.air.radio(1).set_step(3);                       // a at step 0, b at step 3
+    s.run(3000000, nullptr, nullptr);
+    TEST_ASSERT_FALSE(s.a->mac().link_up());
+    TEST_ASSERT_FALSE(s.b->mac().link_up());
+}
+
+static void test_margin_loss_curve() {
+    SimAir air = bare_air();
+    air.set_path_loss_db(0, 100.5);                   // -100.5 dBm at step 0: margin -0.5 dB
+    auto r = send_data(air, 4000);
+    printf("margin -0.5 dB: %d/4000 arrived\n", r.first);
+    TEST_ASSERT_TRUE(r.first >= 1600 && r.first <= 2400);
+    SimAir strong = bare_air();                       // default -70 dBm: nothing lost
+    TEST_ASSERT_EQUAL(4000, send_data(strong, 4000).first);
+    SimAir slow = bare_air();
+    slow.set_path_loss_db(0, 100.5);
+    slow.radio(0).set_step(3);
+    slow.radio(1).set_step(3);                        // -106 dBm sensitivity: margin 5.5 dB
+    TEST_ASSERT_TRUE(send_data(slow, 4000).first >= 3990);
+}
+
+static void test_interferer_gives_crc_fail_at_true_rssi() {
+    SimAir air = bare_air();
+    air.set_interferer(2460, 1, -75, 1.0);            // at side 1 only, always on
+    std::vector<RxPacket> got;
+    auto r = send_data(air, 200, &got);
+    TEST_ASSERT_EQUAL(0, r.first);
+    TEST_ASSERT_EQUAL(200, r.second);
+    for (auto& p : got) TEST_ASSERT_EQUAL_INT8(-70, p.rssi);
+    TEST_ASSERT_EQUAL_INT8(-75, air.radio(1).noise_rssi());
+    TEST_ASSERT_EQUAL_INT8(-105, air.radio(0).noise_rssi());
+    air.radio(0).set_step(3);
+    TEST_ASSERT_EQUAL_INT8(-111, air.radio(0).noise_rssi());   // narrower bandwidth reads quieter
+}
+
+static void test_prop_delay_28km_links() {
+    Sim ref(0, 0, 0, timing_for_step(0, 0));
+    Source s0(1, 500);
+    ref.run(30000000, &s0, nullptr);
+    Sim s(0, 0, 0, timing_for_step(0, 93));
+    s.air.set_prop_delay_us(93);
+    Source s1(1, 500);
+    s.run(30000000, &s1, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    double k0 = kbps(ref.nb.got_bytes, 30000000), k = kbps(s.nb.got_bytes, 30000000);
+    printf("goodput prop 0: %.0f kbps, prop 93 us: %.0f kbps\n", k0, k);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, s1.sent));
+    TEST_ASSERT_EQUAL_UINT32(0, st.abandoned);
+    TEST_ASSERT_TRUE(k >= 0.97 * k0);
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_step_mismatch_never_links);
+    RUN_TEST(test_margin_loss_curve);
+    RUN_TEST(test_interferer_gives_crc_fail_at_true_rssi);
+    RUN_TEST(test_prop_delay_28km_links);
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
     RUN_TEST(test_bidirectional_both_progress);
     RUN_TEST(test_5pct_burst_loss_exact_delivery);

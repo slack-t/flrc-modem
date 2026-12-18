@@ -4,13 +4,15 @@
 #include "driver/spi_master.h"
 #include "radio_port.h"
 
-// Direct SPI driver for the SX1280 in FLRC mode (1.3 Mbaud, BT 0.5, 4-byte CRC).
+// Direct SPI driver for the SX1280 in FLRC mode (rate steps from phy_step.h, BT 0.5, 4-byte CRC).
 // Not thread-safe: one task owns the radio.
 class Sx1280 : public RadioPort {
 public:
     bool init();                                   // SPI bus, GPIOs, DIO1 interrupt
     bool configure(const RadioConfig& c) override;
     void set_freq(uint16_t mhz) override;
+    void set_step(int step) override;   // kept across recover()
+    int step() const override { return step_; }
     void start_rx() override;
     size_t tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_t n) override;
     bool read_rx(RxPacket& out) override;
@@ -41,6 +43,7 @@ private:
     spi_device_handle_t spi_ = nullptr;
     TaskHandle_t irq_task_ = nullptr;
     RadioConfig cfg_;
+    int step_ = 0;
     uint8_t pkt_len_ = 0;          // payload length currently in the packet params
     bool busy_fault_ = false;
     bool in_recover_ = false;

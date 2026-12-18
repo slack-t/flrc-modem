@@ -1,6 +1,7 @@
 #include <unity.h>
 #include <cstring>
 #include "mac.h"
+#include "phy_step.h"
 
 void setUp() {}
 void tearDown() {}
@@ -262,6 +263,36 @@ static void test_data_flows_once_link_up() {
     TEST_ASSERT_TRUE(a.max_data_pkts > 0);
 }
 
+static void test_set_timing_applies_at_frame_boundary() {
+    Mac m(Role::MASTER, 10, 1, T);
+    int64_t now = 0;
+    m.set_my_queue(100);
+    MacAction a = master_frame_after_reply(m, now, 0);     // link up, data frame
+    TEST_ASSERT_EQUAL_UINT32(a.max_data_pkts * T.data_pkt_us, a.ctrl.burst_us);
+    const MacTiming slow = timing_for_step(3, 0);
+    m.set_timing(slow);                                     // mid-frame: this frame keeps step-0 timing
+    TEST_ASSERT_EQUAL_UINT32(T.data_pkt_us, m.timing().data_pkt_us);
+    now += T.ctrl_pkt_us + a.max_data_pkts * T.data_pkt_us;
+    m.on_burst_done(now);
+    now += T.turnaround_us + T.ctrl_pkt_us;
+    m.on_control(ctrl_from(false, 2, 20, 0, 0, 0, true), now);
+    now = m.next_deadline_us();
+    a = m.on_tick(now);
+    TEST_ASSERT_EQUAL(MacAction::TX_BURST, a.kind);
+    TEST_ASSERT_EQUAL_UINT32(slow.data_pkt_us, m.timing().data_pkt_us);
+    TEST_ASSERT_EQUAL_UINT32(a.max_data_pkts * slow.data_pkt_us, a.ctrl.burst_us);
+}
+
+static void test_reply_wait_includes_round_trip() {
+    MacTiming t = T;
+    t.prop_us = 93;
+    Mac m(Role::MASTER, 10, 1, t);
+    MacAction a = m.on_tick(0);
+    m.on_burst_done(1000);
+    TEST_ASSERT_EQUAL(1000 + 2 * t.turnaround_us + a.ctrl.grant_us + t.reply_slack_us + 2 * 93,
+                      m.next_deadline_us());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_master_idle_beacons_every_50ms);
@@ -282,5 +313,7 @@ int main() {
     RUN_TEST(test_no_data_bursts_while_link_down);
     RUN_TEST(test_link_down_beacons_are_jittered);
     RUN_TEST(test_data_flows_once_link_up);
+    RUN_TEST(test_set_timing_applies_at_frame_boundary);
+    RUN_TEST(test_reply_wait_includes_round_trip);
     return UNITY_END();
 }

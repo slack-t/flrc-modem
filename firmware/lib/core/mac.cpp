@@ -45,6 +45,18 @@ int64_t Mac::next_deadline_us() const {
     return INT64_MAX;
 }
 
+void Mac::set_timing(const MacTiming& t) {
+    pending_t_ = t;
+    timing_pending_ = true;
+    if (state_ == S_LISTEN && !synced_) apply_pending_timing();
+}
+
+void Mac::apply_pending_timing() {
+    if (!timing_pending_) return;
+    t_ = pending_t_;
+    timing_pending_ = false;
+}
+
 uint32_t Mac::jitter() {
     rng_ = rng_ * 1664525u + 1013904223u;
     return t_.beacon_jitter_us ? (rng_ >> 8) % t_.beacon_jitter_us : 0;
@@ -61,6 +73,7 @@ void Mac::schedule_next_frame(int64_t now_us, bool turnaround) {
 }
 
 MacAction Mac::master_burst(int64_t now_us) {
+    apply_pending_timing();
     const uint32_t budget = t_.max_frame_us - 2 * t_.turnaround_us - 2 * t_.ctrl_pkt_us;
     const uint32_t total = budget / t_.data_pkt_us;
     uint32_t nm = 0, ns = 0;
@@ -150,7 +163,7 @@ MacAction Mac::on_tick(int64_t now_us) {
 void Mac::on_burst_done(int64_t now_us) {
     if (state_ == M_TX) {
         state_ = M_RX;
-        deadline_ = now_us + 2 * t_.turnaround_us + grant_us_ + t_.reply_slack_us;
+        deadline_ = now_us + 2 * t_.turnaround_us + grant_us_ + t_.reply_slack_us + 2 * t_.prop_us;
     } else if (state_ == S_TX) {
         state_ = S_LISTEN;
     }
@@ -182,6 +195,7 @@ MacAction Mac::on_control(const Control& c, int64_t now_us) {
         become_slave();
     }
     if (!c.is_master) return MacAction{};              // another slave: ignore
+    apply_pending_timing();
     synced_ = true;
     frame_ = c.frame;
     grant_us_ = c.grant_us;

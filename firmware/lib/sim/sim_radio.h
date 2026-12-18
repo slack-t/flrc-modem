@@ -16,6 +16,8 @@ public:
     SimRadio(SimAir& air, int idx) : air_(air), idx_(idx) {}
     bool configure(const RadioConfig& c) override { freq_ = c.freq_mhz; return true; }
     void set_freq(uint16_t mhz) override { freq_ = mhz; }
+    void set_step(int step) override { step_ = step; }
+    int step() const override { return step_; }
     void start_rx() override {}
     size_t tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_t n) override;
     bool read_rx(RxPacket& out) override;
@@ -31,6 +33,7 @@ private:
     SimAir& air_;
     int idx_;
     uint16_t freq_ = 2460;
+    int step_ = 0;
     std::deque<RxPacket> inbox_;
     uint32_t mismatch_ = 0, bursts_ = 0;
 };
@@ -48,6 +51,17 @@ public:
     void set_noise(uint16_t mhz, int8_t rssi) { noise_.push_back({mhz, rssi}); }
     // Loses the next `n` data packets sent by side `from` (control packets pass).
     void drop_next_data(int from, uint32_t n) { drop_data_[from] = n; }
+    // Signal model: packets sent by `from` arrive at 0 dBm − db (default 70 dB: −70 dBm).
+    // Loss rises steeply as the signal nears the receiving step's sensitivity.
+    void set_path_loss_db(int from, double db) { path_loss_[from] = db; }
+    double signal_dbm(int from) const { return -path_loss_[from]; }
+    // An interferer on `mhz` heard by side `at` (−1 = both) at `level_dbm`, on for a
+    // fraction `duty` of the time: packets it hits arrive as CRC failures at their true
+    // RSSI, and noise readings there show it.
+    void set_interferer(uint16_t mhz, int at, int8_t level_dbm, double duty) {
+        interferers_.push_back({mhz, at, level_dbm, duty});
+    }
+    void set_prop_delay_us(uint32_t us) { prop_us_ = us; }
 
 private:
     friend class SimRadio;
@@ -61,4 +75,11 @@ private:
     std::mt19937 rng_{99};
     struct Noise { uint16_t mhz; int8_t rssi; };
     std::vector<Noise> noise_;
+    double path_loss_[2] = {70, 70};
+    struct Interferer { uint16_t mhz; int at; int8_t level; double duty; };
+    std::vector<Interferer> interferers_;
+    uint32_t prop_us_ = 0;
+    double uni() { return std::uniform_real_distribution<double>(0, 1)(rng_); }
+    // Level of an interferer that is on right now at side `at` on `mhz`, or false.
+    bool interference(int at, uint16_t mhz, int8_t& level);
 };

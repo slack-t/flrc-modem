@@ -1,5 +1,7 @@
 #include "sim_radio.h"
 #include <cstring>
+#include <cmath>
+#include "phy_step.h"
 #include "wire.h"
 
 size_t SimRadio::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_t n) {
@@ -16,18 +18,27 @@ size_t SimRadio::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_
         RxPacket p{};
         p.len = lens[i];
         memcpy(p.data, pkts[i], lens[i]);
-        bool ok = air_.ch_[idx_].pass(p.data, p.len) && peer.freq_ == freq_;
-        if (ok && freq_ == air_.bad_freq_ &&
-            std::uniform_real_distribution<double>(0, 1)(air_.rng_) < air_.bad_loss_)
+        bool ok = air_.ch_[idx_].pass(p.data, p.len) && peer.freq_ == freq_ && peer.step_ == step_;
+        if (ok && freq_ == air_.bad_freq_ && air_.uni() < air_.bad_loss_)
             ok = false;
         if (ok && !ctrl && air_.drop_data_[idx_] > 0) {
             air_.drop_data_[idx_]--;
             ok = false;
         }
+        const double sig = air_.signal_dbm(idx_);
+        if (ok) {
+            // Margin to the receiver's sensitivity: ~1 % loss at +2.6 dB, 50 % at −0.5 dB.
+            const double m = sig - phy_step(peer.step_).sens_dbm;
+            if (air_.uni() < 1.0 / (1.0 + std::exp(1.5 * (m + 0.5)))) ok = false;
+        }
         if (!ok) continue;
-        p.crc_ok = true;
-        p.rssi = -70;
-        p.t_us = air_.now_;
+        int8_t level;
+        const bool hit = air_.interference(1 - idx_, freq_, level) &&
+                         sig < level + phy_step(peer.step_).req_snr_db;
+        p.crc_ok = !hit;
+        if (hit) p.len = 0;
+        p.rssi = (int8_t)std::lround(sig);
+        p.t_us = air_.now_ + air_.prop_us_;
         peer.inbox_.push_back(p);
     }
     if (announced >= 0) {
@@ -46,5 +57,15 @@ bool SimRadio::read_rx(RxPacket& out) {
 
 int8_t SimRadio::noise_rssi() {
     for (auto& n : air_.noise_) if (n.mhz == freq_) return n.rssi;
-    return -100;
+    int8_t level;
+    if (air_.interference(idx_, freq_, level)) return level;
+    return (int8_t)(-105 + phy_step(step_).noise_off_db);
+}
+
+bool SimAir::interference(int at, uint16_t mhz, int8_t& level) {
+    for (auto& i : interferers_) {
+        if (i.mhz != mhz || (i.at >= 0 && i.at != at)) continue;
+        if (uni() < i.duty) { level = i.level; return true; }
+    }
+    return false;
 }
