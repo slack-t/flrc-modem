@@ -8,7 +8,8 @@
 
 class SimAir;
 
-constexpr int8_t kQuietNoiseDbm = -113;   // noise reading of a quiet channel at step 0
+constexpr int8_t kCaptureDb = 10;          // signal over a co-channel interferer needed to decode
+constexpr int8_t kQuietNoiseDbm = -100;   // noise reading of a quiet channel at step 0 (bench)
 
 // RadioPort double: two of these talk through ChannelSim in virtual time.
 // tx_burst advances the shared clock by the airtime of each packet; a packet

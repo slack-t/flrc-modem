@@ -533,9 +533,9 @@ static void test_interferer_gives_crc_fail_at_true_rssi() {
     TEST_ASSERT_EQUAL(200, r.second);
     for (auto& p : got) TEST_ASSERT_EQUAL_INT8(-70, p.rssi);
     TEST_ASSERT_EQUAL_INT8(-75, air.radio(1).noise_rssi());
-    TEST_ASSERT_EQUAL_INT8(-113, air.radio(0).noise_rssi());
+    TEST_ASSERT_EQUAL_INT8(-100, air.radio(0).noise_rssi());
     air.radio(0).set_step(3);
-    TEST_ASSERT_EQUAL_INT8(-119, air.radio(0).noise_rssi());   // narrower bandwidth reads quieter
+    TEST_ASSERT_EQUAL_INT8(-109, air.radio(0).noise_rssi());   // narrower bandwidth reads quieter
 }
 
 static void test_prop_delay_28km_links() {
@@ -842,7 +842,7 @@ static void test_missed_survey_announce_costs_only_a_sample() {
 static void test_survey_finds_quiet_channel_for_move() {
     Sim s(0, 0, 0);
     Source src(44, 500);
-    s.air.set_noise(2430, -123);                       // one quiet channel; the rest read -113
+    s.air.set_noise(2430, -110);                       // one quiet channel; the rest read -100
     s.run(50000000, &src, nullptr);                    // surveys cover every channel
     TEST_ASSERT_EQUAL_UINT16(2460, s.a->current_freq());
     s.air.set_interferer(2460, -1, -70, 0.5);          // Wi-Fi-like at both ends

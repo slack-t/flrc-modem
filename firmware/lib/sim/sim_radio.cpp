@@ -38,7 +38,7 @@ size_t SimRadio::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_
         if (!ok) continue;
         int8_t level;
         const bool hit = bad || (air_.interference(1 - idx_, freq_, level) &&
-                                 sig < level + phy_step(peer.step_).req_snr_db);
+                                 sig < level + kCaptureDb);
         p.crc_ok = !hit;
         if (hit) p.len = 0;
         p.rssi = (int8_t)std::lround(sig);

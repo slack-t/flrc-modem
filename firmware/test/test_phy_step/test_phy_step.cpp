@@ -29,7 +29,8 @@ static void test_step0_timing_equals_todays_defaults() {
 
 static void test_slow_step_keeps_packets_per_frame_and_scales_timeouts() {
     MacTiming t0 = timing_for_step(0, 0), t3 = timing_for_step(3, 0);
-    TEST_ASSERT_EQUAL_UINT32(t0.max_frame_us / t0.data_pkt_us, t3.max_frame_us / t3.data_pkt_us);
+    // At least as many data packets per frame (measured airtimes leave room for one more).
+    TEST_ASSERT_TRUE(t3.max_frame_us / t3.data_pkt_us >= t0.max_frame_us / t0.data_pkt_us);
     TEST_ASSERT_EQUAL_UINT32(800000, t3.slave_sync_timeout_us);
     TEST_ASSERT_TRUE(t3.peer_heard_us >= 3 * t3.max_frame_us);
     TEST_ASSERT_TRUE(t3.rendezvous_after_us > t3.link_down_us);

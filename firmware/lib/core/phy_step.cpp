@@ -2,10 +2,14 @@
 
 namespace {
 const PhyStep kSteps[kStepCount] = {
-    {0x45, 1300, 975, -100, 10, 0, 1200, 1360, 750, 20000},
-    {0x86, 650, 488, -103, 10, -3, 600, 2720, 1500, 40000},
-    {0xAA, 520, 390, -104, 10, -3, 600, 3400, 1875, 50000},
-    {0xC7, 325, 244, -106, 10, -6, 300, 5440, 3000, 80000},
+    // Bench 2026-12-18 (hil/results/2026-12-18-rate.md): airtimes are the measured
+    // rtest period + 5 % (step 0 keeps its long-validated 1360/750); noise offsets are
+    // the measured quiet readings relative to step 0. A quiet channel reads at about
+    // the sensitivity, so req_snr is 0: the margin only shrinks when noise rises.
+    {0x45, 1300, 975, -100, 0, 0, 1200, 1360, 750, 20000},
+    {0x86, 650, 488, -103, 0, -5, 600, 2633, 1151, 40000},
+    {0xAA, 520, 390, -104, 0, -6, 600, 3238, 1386, 50000},
+    {0xC7, 325, 244, -106, 0, -9, 300, 5054, 2091, 80000},
 };
 uint32_t max_u32(uint32_t a, uint32_t b) { return a > b ? a : b; }
 }  // namespace

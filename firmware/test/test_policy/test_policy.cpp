@@ -50,7 +50,7 @@ void fill_scores(ChanScores& c, int8_t dbm) {
 }  // namespace
 
 static void test_margin_uses_noise_floor_when_above_sensitivity() {
-    TEST_ASSERT_EQUAL(5, LinkPolicy::margin_db(dq(-75, 0, 0, 100, -90), 0));    // floor -90+10
+    TEST_ASSERT_EQUAL(5, LinkPolicy::margin_db(dq(-75, 0, 0, 100, -80), 0));    // floor -80+req_snr 0
     TEST_ASSERT_EQUAL(25, LinkPolicy::margin_db(dq(-75), 0));                   // floor = sens -100
     TEST_ASSERT_EQUAL(31, LinkPolicy::margin_db(dq(-75), 3));
 }

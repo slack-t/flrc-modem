@@ -57,10 +57,10 @@ static void test_score_converts_between_steps() {
     ChanScores c(2460);
     c.on_survey(2420, 0, 3, -111, -111, 0);    // measured at step 3 (0.3 MHz)
     c.on_survey(2420, 1, 3, -111, -111, 0);
-    c.on_survey(2440, 0, 0, -104, -104, 0);    // measured at step 0
-    c.on_survey(2440, 1, 0, -104, -104, 0);
-    // At step 0, 2420 reads -105 (-111 + 6): quieter than 2440 by 1 dB.
-    TEST_ASSERT_FLOAT_WITHIN(0.1f, -105, c.score(2420, 0, 0));
+    c.on_survey(2440, 0, 0, -101, -101, 0);    // measured at step 0
+    c.on_survey(2440, 1, 0, -101, -101, 0);
+    // At step 0, 2420 reads -102 (-111 + 9): quieter than 2440 by 1 dB.
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, -102, c.score(2420, 0, 0));
     TEST_ASSERT_TRUE(c.score(2420, 0, 0) < c.score(2440, 0, 0));
 }
 
