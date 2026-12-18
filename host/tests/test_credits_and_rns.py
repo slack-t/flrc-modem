@@ -71,6 +71,28 @@ def test_hello_answer_after_the_call_is_ignored(fake):
         assert dev.credits == before
 
 
+def test_hello_concurrent_with_sends_does_not_overrun(monkeypatch):
+    """Review 2026-12-18: the Reticulum interface calls hello() while its sender thread
+    may be sending; DATA sent while the answer is on its way makes its count stale."""
+    m = FakeModem(free=2, model_buffers=True)
+    monkeypatch.setattr(device_mod.serial, "Serial", lambda: m)
+    with Device("fake") as dev:
+        m.hello_delay = 0.5
+        t = threading.Thread(target=dev.hello)
+        t.start()
+        time.sleep(0.1)                                   # hello is in flight
+        sent = 0
+        for i in range(4):
+            try:
+                dev.send_sdu(bytes([i + 1]), timeout=1.5)
+                sent += 1
+            except TimeoutError:
+                break
+        t.join()
+        time.sleep(0.8)
+    assert m.overrun == 0
+
+
 class _AnyDefaults:
     """Stands in for the running Reticulum instance the Interface base class asks
     for its ingress-control defaults."""

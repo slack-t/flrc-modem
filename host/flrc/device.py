@@ -29,7 +29,7 @@ class Device:
         self._hello_tok = None
         self._cmd_lock = threading.Lock()
         self._tx_lock = threading.Lock()
-        self._send_gate = threading.Lock()
+        self._send_gate = threading.RLock()   # hello() holds it too: no DATA while a count is in flight
         self._seq = 0
         self._paused = threading.Event()
         self.logs = []
@@ -129,7 +129,7 @@ class Device:
         self.write_raw(frame)
 
     def hello(self, timeout=3.0) -> dict:
-        with self._cmd_lock:
+        with self._send_gate, self._cmd_lock:
             deadline = time.time() + timeout
             with self._cv:
                 # One token per call: an answer to any of this call's requests is exact

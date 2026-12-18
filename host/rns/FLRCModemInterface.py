@@ -58,9 +58,9 @@ class FLRCModemInterface(Interface):
     def _connect(self):
         dev = Device(self.port)
         dev.open()
+        info = dev.hello()             # before publishing: no sender can race it
         with self._lock:
             self.device = dev
-        info = dev.hello()
         RNS.log(f"{self} connected: fw={info.get('fw')} mtu={info.get('mtu')} "
                 f"role={info.get('role')}", RNS.LOG_NOTICE)
         self.online = True
