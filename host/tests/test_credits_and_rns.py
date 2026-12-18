@@ -124,3 +124,18 @@ def test_rns_counts_and_logs_each_packet(fake, monkeypatch):
         assert any(f"pkt rx 5 B {rx_id}" in m for m in logged), logged
     finally:
         iface.detach()
+
+
+def test_bitrate_follows_rate_kbps(fake, monkeypatch):
+    """Reticulum's bitrate tracks the link's current rate step: 64 % of the coded
+    rate (620 of 975 kbps measured at step 0)."""
+    cls = load_interface(monkeypatch)
+    monkeypatch.setattr(cls, "STATS_POLL_S", 0.1)
+    fake.stats_text = "link_up=1 rate_kbps=244"
+    iface = cls(Owner(), {"name": "FLRC test", "port": "fake"})
+    try:
+        assert wait_for(lambda: iface.bitrate == 156160), iface.bitrate
+        fake.stats_text = "link_up=1 rate_kbps=975"
+        assert wait_for(lambda: iface.bitrate == 624000), iface.bitrate
+    finally:
+        iface.detach()

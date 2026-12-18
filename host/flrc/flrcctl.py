@@ -14,8 +14,11 @@ def main(argv=None):
     sub.add_parser("hello")
     sub.add_parser("stats")
     for name, help_ in (("role", "master|slave|auto"), ("mode", "coding rate 12|34|11"),
-                        ("power", "dBm, -18..13"), ("rdv", "rendezvous MHz")):
+                        ("power", "dBm, -18..13"), ("rdv", "rendezvous MHz"),
+                        ("rate", "auto|0..3 (rate step; acted on by the master)"),
+                        ("range", "link length in km, 0..100 (propagation delay)")):
         sub.add_parser(name, help=help_).add_argument("value")
+    sub.add_parser("channels", help="per-channel noise score at both ends")
     sub.add_parser("save", help="store settings in flash")
     sub.add_parser("reboot")
     c = sub.add_parser("cmd", help="send a raw command and print replies")
@@ -41,7 +44,15 @@ def main(argv=None):
             print(" ".join(f"{k}={v}" for k, v in dev.hello().items()))
         elif a.action == "stats":
             print(" ".join(f"{k}={v}" for k, v in dev.stats().items()))
-        elif a.action in ("role", "mode", "power", "rdv"):
+        elif a.action == "channels":
+            dev.logs.clear()
+            r = dev.command("channels", timeout=3.0)
+            for line in dev.logs:
+                if line.startswith("CHAN "):
+                    print(line[5:])
+            print(r)
+            return 1 if r.startswith("ERR") else 0
+        elif a.action in ("role", "mode", "power", "rdv", "rate", "range"):
             r = dev.command(f"{a.action} {a.value}")
             print(r)
             return 1 if r.startswith("ERR") else 0

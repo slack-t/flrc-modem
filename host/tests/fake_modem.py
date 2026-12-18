@@ -17,6 +17,7 @@ class FakeModem:
         self.free = free
         self.data = []
         self.hellos = 0
+        self.stats_text = "link_up=1 rate_kbps=975"   # answer to the `stats` command
         self._dec = hl.Decoder()
         self._out = bytearray()
         self._lock = threading.Lock()
@@ -35,6 +36,8 @@ class FakeModem:
                 self.hellos += 1
                 self._emit(hl.HELLO, f"fw=fake mtu=2048 credits={self.free} role=auto "
                                      f"session=0001".encode())
+            elif ftype == hl.CMD and payload == b"stats":
+                self._emit(hl.STATS, self.stats_text.encode())
             elif ftype == hl.DATA:
                 self.data.append(payload)
         return len(b)

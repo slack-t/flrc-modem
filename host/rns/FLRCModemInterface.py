@@ -28,6 +28,8 @@ class FLRCModemInterface(Interface):
     RECONNECT_S = 2.0
     SEND_TIMEOUT_S = 5.0
     OUT_QUEUE = 64          # packets waiting for modem credit; more are dropped
+    STATS_POLL_S = 10.0     # how often the announced bitrate follows the link rate
+    GOODPUT_PCT = 64        # goodput share of the coded rate (620 of 975 kbps at step 0)
 
     def __init__(self, owner, configuration):
         super().__init__()
@@ -78,7 +80,11 @@ class FLRCModemInterface(Interface):
         while not self.detached:
             try:
                 dev = self._connect()
+                next_poll = 0.0
                 while not self.detached:
+                    if time.time() >= next_poll:
+                        next_poll = time.time() + self.STATS_POLL_S
+                        self._follow_rate(dev)
                     if dev.error:
                         raise DeviceError(dev.error)
                     data = dev.recv_sdu(timeout=0.5)
@@ -97,6 +103,19 @@ class FLRCModemInterface(Interface):
             self._disconnect()
             if not self.detached:
                 time.sleep(self.RECONNECT_S)
+
+    def _follow_rate(self, dev):
+        # The modem picks one of four rate steps; Reticulum's timeouts and announce
+        # pacing use the bitrate, so it follows the step the link runs at now.
+        try:
+            kbps = int(dev.stats().get("rate_kbps", 0))
+        except (TimeoutError, ValueError, TypeError):
+            return
+        if kbps > 0:
+            bitrate = kbps * 1000 * self.GOODPUT_PCT // 100
+            if bitrate != self.bitrate:
+                RNS.log(f"{self} link rate {kbps} kbps, bitrate now {bitrate} bps", RNS.LOG_VERBOSE)
+                self.bitrate = bitrate
 
     # -- RNS interface API -----------------------------------------------
     def process_outgoing(self, data):

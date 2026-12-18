@@ -43,13 +43,17 @@ Opening the port does not reset the board (the device class drops RTS before DTR
 4. A freshly started program's first announce can take a minute or two on a slow host
    such as a Raspberry Pi: Reticulum computes a proof-of-work stamp for it first.
 
-The interface uses a fixed 2048-byte hardware MTU and announces 600 kbps. It sends only
+The interface uses a fixed 2048-byte hardware MTU. Its announced bitrate follows the
+link's rate step (64 % of the coded rate, polled every 10 s: about 624 kbps at step 0,
+156 kbps at the slowest step). It sends only
 when the modem has granted a credit (the device's free buffer count), so a slow radio
 link pushes back into Reticulum rather than dropping packets. If the modem is unplugged
 or reset, the interface goes offline and reconnects every 2 s.
 
 ## Limits
 
+- **The bitrate lags a rate change by up to 10 s.** Reticulum sees the new rate at
+  the next STATS poll; a slower step means longer transfers, not lost packets.
 - **Closing the port loses data towards the host.** Data the modem has delivered
   to USB while no program has the port open (for example while `rnsd` restarts) is
   discarded by the Linux tty layer; the modem cannot see or count this. Data in the
