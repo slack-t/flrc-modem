@@ -19,8 +19,8 @@ size_t SimRadio::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_
         p.len = lens[i];
         memcpy(p.data, pkts[i], lens[i]);
         bool ok = air_.ch_[idx_].pass(p.data, p.len) && peer.freq_ == freq_ && peer.step_ == step_;
-        if (ok && freq_ == air_.bad_freq_ && air_.uni() < air_.bad_loss_)
-            ok = false;
+        // A bad frequency corrupts packets (interference): they arrive as CRC failures.
+        const bool bad = ok && freq_ == air_.bad_freq_ && air_.uni() < air_.bad_loss_;
         if (ok && !ctrl && air_.drop_data_[idx_] > 0) {
             air_.drop_data_[idx_]--;
             ok = false;
@@ -33,8 +33,8 @@ size_t SimRadio::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_
         }
         if (!ok) continue;
         int8_t level;
-        const bool hit = air_.interference(1 - idx_, freq_, level) &&
-                         sig < level + phy_step(peer.step_).req_snr_db;
+        const bool hit = bad || (air_.interference(1 - idx_, freq_, level) &&
+                                 sig < level + phy_step(peer.step_).req_snr_db);
         p.crc_ok = !hit;
         if (hit) p.len = 0;
         p.rssi = (int8_t)std::lround(sig);

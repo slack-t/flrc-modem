@@ -1,4 +1,5 @@
 #include "link.h"
+#include "phy_step.h"
 #include <cstdio>
 #include <cstring>
 
@@ -9,13 +10,23 @@ bool frame_reached(uint16_t frame, uint16_t at) { return (int16_t)(frame - at) >
 
 Link::Link(RadioPort& radio, Role role, uint32_t mac_lo, uint16_t session, SduSink sink, void* ctx,
            MacTiming t, uint16_t rdv_mhz)
-    : radio_(radio), mac_(role, mac_lo, session, t), rx_(sink, ctx), chan_(rdv_mhz), freq_(rdv_mhz) {}
+    : radio_(radio), mac_(role, mac_lo, session, t), rx_(sink, ctx), scores_(rdv_mhz), policy_(scores_),
+      freq_(rdv_mhz) {}
+
+void Link::reset_quality() {
+    rx_q_.reset();
+    peer_q_.reset();
+    burst_crc_strong_ = burst_crc_weak_ = 0;
+    burst_rssi_sum_ = 0;
+    burst_rssi_n_ = 0;
+}
 
 void Link::tune(uint16_t mhz, int64_t now_us) {
     radio_.set_freq(mhz);
     radio_.start_rx();
     freq_ = mhz;
-    chan_.on_switched(mhz, now_us);
+    policy_.on_channel_applied(mhz, now_us);
+    reset_quality();
     sw_pending_ = sw_echoed_ = false;
 }
 
@@ -38,7 +49,9 @@ void Link::channel_plan(Control& c, int64_t now_us) {
         }
         sw_at_ = (uint16_t)(c.frame + kAnnounceFrames);   // not confirmed yet: postpone
     }
-    if (!sw_pending_ && mac_.link_up() && chan_.want_switch(now_us, sw_to_)) {
+    if (!sw_pending_ && mac_.link_up() && want_chan_) {
+        want_chan_ = false;
+        sw_to_ = want_chan_to_;
         sw_pending_ = true;
         sw_echoed_ = false;
         sw_at_ = (uint16_t)(c.frame + kAnnounceFrames);
@@ -67,7 +80,8 @@ void Link::channel_after_tx(uint16_t frame, int64_t now_us) {
 
 void Link::channel_housekeeping(int64_t now_us) {
     const bool up = mac_.link_up();
-    if (was_up_ && !up) sw_pending_ = sw_echoed_ = awaiting_reply_ = false;
+    if (was_up_ && !up) sw_pending_ = sw_echoed_ = awaiting_reply_ = want_chan_ = false;
+    if (!was_up_ && up) policy_.on_first_link(now_us);
     was_up_ = up;
     if (mac_.role() == Role::SLAVE) {
         if (can_revert_ && mac_.sync_losses() != revert_sync_losses_) {
@@ -77,19 +91,24 @@ void Link::channel_housekeeping(int64_t now_us) {
             radio_.set_freq(prev_freq_);
             radio_.start_rx();
             freq_ = prev_freq_;
-            chan_.on_switched(prev_freq_, now_us);
+            policy_.on_channel_applied(prev_freq_, now_us);
+            reset_quality();
             chan_revert_++;
         } else if (sw_pending_ && mac_.sync_losses() != sw_sync_losses_) {
             slave_move(now_us);     // lost the master with a switch pending: it has moved
             can_revert_ = false;    // nowhere better to go back to
         }
     }
-    if (mac_.in_rendezvous() && freq_ != chan_.rendezvous()) {
-        chan_.on_link_lost(now_us);
-        radio_.set_freq(chan_.rendezvous());
+    if (mac_.in_rendezvous() && freq_ != scores_.rendezvous()) {
+        // The channel we were on failed: it counts against that channel, and fresh
+        // noise data may move the link off the rendezvous channel again.
+        scores_.on_interference(freq_, now_us);
+        policy_.want_initial_move();
+        reset_quality();
+        radio_.set_freq(scores_.rendezvous());
         radio_.start_rx();
-        freq_ = chan_.rendezvous();
-        sw_pending_ = sw_echoed_ = can_revert_ = false;
+        freq_ = scores_.rendezvous();
+        sw_pending_ = sw_echoed_ = can_revert_ = want_chan_ = false;
         chan_fallback_++;
     }
 }
@@ -98,9 +117,15 @@ void Link::close_peer_burst() {
     if (peer_expected_ == 0) return;
     uint32_t lost = peer_expected_ > peer_got_ ? peer_expected_ - peer_got_ : 0;
     peer_lost_ += lost;
-    if (mac_.role() == Role::MASTER && mac_.link_up()) chan_.on_burst_result(peer_expected_, lost);
+    const int8_t rssi = burst_rssi_n_ ? (int8_t)(burst_rssi_sum_ / (int32_t)burst_rssi_n_) : peer_rssi_;
+    rx_q_.on_burst(peer_expected_, peer_got_, burst_crc_strong_, burst_crc_weak_, rssi);
+    const uint32_t strong = burst_crc_strong_ < lost ? burst_crc_strong_ : lost;
+    my_crc_strong_q8_ = lost ? (uint8_t)(strong * 255 / lost) : 0;
     peer_per_q8_ = (uint8_t)(lost * 255 / peer_expected_);
     peer_expected_ = peer_got_ = 0;
+    burst_crc_strong_ = burst_crc_weak_ = 0;
+    burst_rssi_sum_ = 0;
+    burst_rssi_n_ = 0;
 }
 
 void Link::handle_control(const Control& c, const RxPacket& p) {
@@ -119,11 +144,17 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
     peer_expected_ = 1 + c.burst_us / mac_.timing().data_pkt_us;
     peer_got_ = 1;
     peer_rssi_ = p.rssi;
+    burst_rssi_sum_ += p.rssi;
+    burst_rssi_n_++;
     my_per_q8_ = c.per_q8;
     if (mac_.role() == Role::MASTER && !c.is_master) {
         // The slave's report covers our last burst.
-        if (awaiting_reply_ && last_sent_)
-            chan_.on_burst_result(last_sent_, (c.per_q8 * last_sent_ + 127) / 255);
+        if (awaiting_reply_ && last_sent_) {
+            const uint32_t lost = (c.per_q8 * last_sent_ + 127) / 255;
+            peer_q_.on_burst(last_sent_, last_sent_ - lost, lost * c.crc_strong_q8 / 255, 0, c.rssi);
+        }
+        peer_noise_ = c.noise_dbm;
+        peer_busy_ = c.busy_q8;
         awaiting_reply_ = false;
         if (sw_pending_ && c.sw_kind == SwKind::CHANNEL && c.sw_arg == (uint8_t)(sw_to_ - 2400) &&
             c.sw_at == sw_at_)
@@ -149,7 +180,16 @@ void Link::on_radio_event(int64_t now_us) {
     (void)now_us;
     RxPacket p;
     while (radio_.read_rx(p)) {
-        if (!p.crc_ok) continue;
+        if (!p.crc_ok) {
+            // Corrupted at a strong signal points to interference; near sensitivity, to a fade.
+            if (peer_expected_) {
+                if (p.rssi >= phy_step(radio_.step()).sens_dbm + 6) burst_crc_strong_++;
+                else burst_crc_weak_++;
+                burst_rssi_sum_ += p.rssi;
+                burst_rssi_n_++;
+            }
+            continue;
+        }
         switch (pkt_type(p.data, p.len)) {
             case PktType::CONTROL: {
                 Control c;
@@ -163,6 +203,8 @@ void Link::on_radio_event(int64_t now_us) {
                 if (!decode_data(p.data, p.len, h, &payload)) { pkt_unknown_++; break; }
                 data_rx_++;
                 peer_got_++;
+                burst_rssi_sum_ += p.rssi;
+                burst_rssi_n_++;
                 rx_.on_data(h, payload);
                 mac_.on_data_rx(h.last, p.t_us);
                 if (h.last) close_peer_burst();
@@ -187,7 +229,7 @@ void Link::send_burst(const MacAction& a, int64_t now_us) {
 
     Control c = a.ctrl;
     if (c.is_master && mac_.link_up() && awaiting_reply_)
-        chan_.on_burst_result(1, 1);               // the slave's reply never came
+        peer_q_.on_burst(1, 0, 0, 0, 0);             // the slave's reply never came
     channel_plan(c, now_us);
     c.burst_us = (uint32_t)(n * mac_.timing().data_pkt_us);
     c.last = n == 0;
@@ -197,6 +239,10 @@ void Link::send_burst(const MacAction& a, int64_t now_us) {
     c.queue_pkts = tx_.queue_pkts(burst + 1);
     c.rssi = peer_rssi_;
     c.per_q8 = peer_per_q8_;
+    c.step = (uint8_t)radio_.step();
+    c.noise_dbm = rx_last_.noise_dbm;
+    c.busy_q8 = rx_last_.busy_q8;
+    c.crc_strong_q8 = my_crc_strong_q8_;
     encode_control(c, pkts[0]);
     for (size_t i = 0; i <= n; i++) {
         ptrs[i] = pkts[i];
@@ -221,7 +267,33 @@ void Link::on_tick(int64_t now_us) {
     mac_.set_my_queue(tx_.queue_pkts(bursts_ + 1));
     MacAction a = mac_.on_tick(now_us);
     channel_housekeeping(now_us);      // after the MAC has applied its timeouts
+    if (now_us >= next_eval_) evaluate(now_us);
     if (a.kind == MacAction::TX_BURST) send_burst(a, now_us);
+}
+
+void Link::evaluate(int64_t now_us) {
+    next_eval_ = now_us + kEvalUs;
+    rx_last_ = rx_q_.window();
+    DirQuality s = peer_q_.window();
+    if (mac_.role() != Role::MASTER || !mac_.link_up()) return;
+    s.noise_dbm = peer_noise_;
+    s.busy_q8 = peer_busy_;
+    PolicyIn in;
+    in.to_master = rx_last_;
+    in.to_slave = s;
+    in.step = radio_.step();
+    in.chan_mhz = freq_;
+    in.m_noise_raised = rx_last_.noise_dbm != kNoiseUnknown &&
+                        scores_.noise_raised(freq_, 0, in.step, rx_last_.noise_dbm, rx_last_.busy_q8);
+    in.s_noise_raised = s.noise_dbm != kNoiseUnknown &&
+                        scores_.noise_raised(freq_, 1, in.step, s.noise_dbm, s.busy_q8);
+    const uint8_t worst = rx_last_.loss_q8 > s.loss_q8 ? rx_last_.loss_q8 : s.loss_q8;
+    loss_pm_ = (uint16_t)(worst * 1000u / 255u);
+    const Decision d = policy_.evaluate(in, now_us);
+    if (d.act == Act::CHANNEL && !sw_pending_) {
+        want_chan_ = true;
+        want_chan_to_ = d.mhz;
+    }
 }
 
 void Link::fill_stats(Stats& s) const {
@@ -268,7 +340,7 @@ size_t Link::format_state(char* out, size_t cap) const {
                      *mac_.down_reason() ? mac_.down_reason() : "-",
                      mac_.in_rendezvous() ? 1 : 0, peer_rssi_, peer_per_q8_, my_per_q8_, my_per_q8_,
                      tx_.queue_pkts(bursts_ + 1), rx_.stalled() ? 1 : 0, mac_.frame(), freq_, freq_,
-                     chan_.loss_permille(), air_tx, air_rx, acked_bytes(),
+                     loss_pm_, air_tx, air_rx, acked_bytes(),
                      (unsigned long long)rx_.stats().bytes_delivered);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }

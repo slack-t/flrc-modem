@@ -3,8 +3,10 @@
 #include <cstdint>
 #include "arq_rx.h"
 #include "arq_tx.h"
-#include "chanmgr.h"
+#include "chanscore.h"
 #include "mac.h"
+#include "policy.h"
+#include "quality.h"
 #include "radio_port.h"
 #include "stats.h"
 
@@ -37,7 +39,10 @@ public:
     size_t format_state(char* out, size_t cap) const;
     const Mac& mac() const { return mac_; }
     // Startup noise scan result (the caller tunes the radio and measures).
-    void seed_noise(uint16_t mhz, int8_t rssi) { chan_.seed_noise(mhz, rssi); }
+    void seed_noise(uint16_t mhz, int8_t rssi) {
+        scores_.seed_boot(mhz, rssi);
+        policy_.want_initial_move();
+    }
     uint16_t current_freq() const { return freq_; }
     int8_t peer_rssi() const { return peer_rssi_; }
     uint32_t chan_switches() const { return chan_switch_; }
@@ -53,6 +58,8 @@ private:
     void channel_after_tx(uint16_t frame, int64_t now_us);
     void slave_move(int64_t now_us);
     void channel_housekeeping(int64_t now_us);
+    void evaluate(int64_t now_us);          // every kEvalUs: quality windows and the policy
+    void reset_quality();
 
     RadioPort& radio_;
     Mac mac_;
@@ -66,8 +73,23 @@ private:
     int8_t peer_rssi_ = 0;
     uint8_t peer_per_q8_ = 0;        // loss of the peer's last complete burst
     uint8_t my_per_q8_ = 0;          // what the peer reports about our bursts
-    // Channel management. The master decides; the slave follows sw_kind/sw_arg.
-    ChanMgr chan_;
+    // Channel and rate management. The master decides; the slave follows sw_kind/sw_arg.
+    static constexpr int64_t kEvalUs = 500000;
+    ChanScores scores_;
+    LinkPolicy policy_;
+    QualityMeter rx_q_;              // what we receive from the peer
+    QualityMeter peer_q_;            // master: what the slave reports receiving from us
+    DirQuality rx_last_{};           // our last window (noise and busy go into our reports)
+    int8_t peer_noise_ = kNoiseUnknown;
+    uint8_t peer_busy_ = 0;
+    uint32_t burst_crc_strong_ = 0, burst_crc_weak_ = 0;   // CRC failures in the peer's current burst
+    int32_t burst_rssi_sum_ = 0;
+    uint32_t burst_rssi_n_ = 0;
+    uint8_t my_crc_strong_q8_ = 0;   // reported: share of the peer's lost packets that were strong CRC failures
+    int64_t next_eval_ = 0;
+    bool want_chan_ = false;         // master: the policy asked for a channel move
+    uint16_t want_chan_to_ = 0;
+    uint16_t loss_pm_ = 0;
     uint16_t freq_;
     bool sw_pending_ = false;        // a switch is announced (master) or received (slave)
     bool sw_echoed_ = false;         // master: the slave confirmed the announcement

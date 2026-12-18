@@ -46,7 +46,8 @@ public:
     void advance_to(int64_t t) { if (t > now_) now_ = t; }
     SimRadio& radio(int i) { return radios_[i]; }
     ChannelSim& channel(int from) { return ch_[from]; }
-    // Extra loss on one frequency (both directions), e.g. Wi-Fi interference.
+    // Packets on one frequency (both directions) arrive corrupted with probability p,
+    // e.g. Wi-Fi interference: CRC failures at the true RSSI.
     void set_freq_loss(uint16_t mhz, double p) { bad_freq_ = mhz; bad_loss_ = p; }
     void set_noise(uint16_t mhz, int8_t rssi) { noise_.push_back({mhz, rssi}); }
     // Loses the next `n` data packets sent by side `from` (control packets pass).

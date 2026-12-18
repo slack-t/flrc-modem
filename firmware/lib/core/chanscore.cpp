@@ -31,10 +31,9 @@ int ChanScores::index(uint16_t mhz) {
 void ChanScores::seed_boot(uint16_t mhz, int8_t peak_dbm) {
     int i = index(mhz);
     if (i < 0) return;
-    Hist& h = h_[i][0][0];
-    ewma(h.avg, peak_dbm, h.n);
-    ewma(h.peak, peak_dbm, h.n);
-    h.n++;
+    Hist& h = h_[i][0][0];          // a fresh scan replaces what it measured before
+    h.avg = h.peak = peak_dbm;
+    if (h.n == 0) h.n = 1;
 }
 
 void ChanScores::on_survey(uint16_t mhz, int end, int step, int8_t peak, int8_t avg, int64_t now) {

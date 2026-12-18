@@ -1,0 +1,165 @@
+#include "policy.h"
+
+namespace {
+bool counts(const DirQuality& d) { return d.pkts >= (uint32_t)LinkPolicy::kMinPkts; }
+bool lossy(const DirQuality& d, int pct) { return counts(d) && d.loss_q8 * 100u > (uint32_t)pct * 255u; }
+bool known(const DirQuality& d) { return d.rssi_dbm != 0; }
+}  // namespace
+
+int LinkPolicy::margin_at(const DirQuality& d, int step, int at_step) {
+    const PhyStep& s = phy_step(at_step);
+    int floor = s.sens_dbm;
+    if (d.noise_dbm != kNoiseUnknown) {
+        const int noise = d.noise_dbm + s.noise_off_db - phy_step(step).noise_off_db;
+        if (noise + s.req_snr_db > floor) floor = noise + s.req_snr_db;
+    }
+    return d.rssi_dbm - floor;
+}
+
+int LinkPolicy::margin_db(const DirQuality& d, int step) { return margin_at(d, step, step); }
+
+int LinkPolicy::hold_off_s(int step) const {
+    if (step < 0 || step >= kStepCount || fails_[step] == 0) return 0;
+    long h = (long)kHoldBaseS << (fails_[step] - 1 < 10 ? fails_[step] - 1 : 10);
+    return h > kHoldMaxS ? kHoldMaxS : (int)h;
+}
+
+void LinkPolicy::on_rate_applied(int step, bool trial, int64_t now) {
+    step_ = step;
+    trial_ = trial;
+    if (trial) trial_end_ = now + kTrialUs;
+    settle_until_ = now + kSettleUs;
+    clean_since_ = now;
+}
+
+void LinkPolicy::fail_trial(int64_t now) {
+    if (!trial_) return;
+    trial_ = false;
+    fails_[step_]++;
+    failed_at_[step_] = now;
+    rate_up_failed_++;
+    fast_climb_ = false;
+}
+
+void LinkPolicy::on_trial_result(bool ok, int64_t now) {
+    if (!trial_) return;
+    if (ok) { trial_ = false; fails_[step_] = 0; }
+    else fail_trial(now);
+}
+
+void LinkPolicy::on_link_lost_to_slowest(int64_t now) {
+    on_trial_result(false, now);
+    step_ = kSlowestStep;
+    fast_climb_ = false;
+    clean_since_ = now;
+    settle_until_ = now + kSettleUs;
+}
+
+void LinkPolicy::on_first_link(int64_t now) {
+    fast_climb_ = true;
+    clean_since_ = now;
+}
+
+void LinkPolicy::on_channel_applied(uint16_t, int64_t now) {
+    settle_until_ = now + kSettleUs;
+    clean_since_ = now;
+}
+
+Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
+    Decision d;
+    step_ = in.step;
+    const DirQuality* dirs[2] = {&in.to_master, &in.to_slave};
+    int margin = 127;
+    bool loss = false, clean = true, strong_crc = false;
+    for (const DirQuality* q : dirs) {
+        if (known(*q)) {
+            int m = margin_db(*q, in.step);
+            if (m < margin) margin = m;
+        }
+        if (lossy(*q, kLossPct)) {
+            loss = true;
+            if (q->crc_strong_q8 > 127) strong_crc = true;
+        }
+        if (lossy(*q, kCleanLossPct)) clean = false;
+    }
+    if (margin < kDownMarginDb) clean = false;
+    if (!clean) clean_since_ = now;
+    last_margin_ = margin == 127 ? 0 : margin;
+
+    // A pin overrides everything about the rate.
+    if (pin_ >= 0 && in.step != pin_) {
+        d.act = pin_ > in.step ? Act::RATE_DOWN : Act::RATE_UP;
+        d.step = (uint8_t)pin_;
+        return d;
+    }
+    if (now < settle_until_) return d;
+
+    if (initial_move_) {
+        initial_move_ = false;
+        uint16_t to;
+        if (in.chan_mhz == scores_.rendezvous() && scores_.best(in.step, now, in.chan_mhz, to)) {
+            d.act = Act::CHANNEL;
+            d.mhz = to;
+            return d;
+        }
+    }
+
+    if (trial_) {
+        if (loss || margin < kDownMarginDb) {
+            const int back = trial_from_ > in.step ? trial_from_ : in.step + 1;
+            fail_trial(now);
+            d.act = Act::RATE_DOWN;
+            d.step = (uint8_t)(back < kStepCount ? back : kSlowestStep);
+            return d;
+        }
+        if (now >= trial_end_) { trial_ = false; fails_[in.step] = 0; }
+    }
+
+    // Rule 1: interference.
+    if (loss && (in.m_noise_raised || in.s_noise_raised || (margin >= kStrongMarginDb && strong_crc))) {
+        scores_.on_interference(in.chan_mhz, now);
+        chan_interference_++;
+        uint16_t to;
+        if (scores_.best(in.step, now, in.chan_mhz, to)) {
+            d.act = Act::CHANNEL;
+            d.mhz = to;
+            return d;
+        }
+    }
+    // Rule 2: weak signal, or loss that rule 1 did not take.
+    if (margin < kDownMarginDb || loss) {
+        if (in.step < kSlowestStep && pin_ < 0) {
+            d.act = Act::RATE_DOWN;
+            d.step = (uint8_t)(in.step + 1);
+            last_down_ = now;
+            fast_climb_ = false;
+            rate_down_++;
+            return d;
+        }
+        uint16_t to;
+        if (scores_.best(in.step, now, in.chan_mhz, to)) {
+            d.act = Act::CHANNEL;
+            d.mhz = to;
+        }
+        return d;
+    }
+    // Rule 3: room to go faster.
+    if (pin_ < 0 && in.step > 0 && !trial_) {
+        const int up = in.step - 1;
+        bool ok = true;
+        for (const DirQuality* q : dirs)
+            if (known(*q) && margin_at(*q, in.step, up) < kUpMarginDb) ok = false;
+        if (!known(in.to_master) && !known(in.to_slave)) ok = false;
+        if (!fast_climb_ && now - clean_since_ < kCleanUs) ok = false;
+        if (now - last_down_ < kNoUpAfterDownUs) ok = false;
+        if (fails_[up] && now - failed_at_[up] < (int64_t)hold_off_s(up) * 1000000) ok = false;
+        if (ok) {
+            trial_from_ = in.step;
+            d.act = Act::RATE_UP;
+            d.step = (uint8_t)up;
+            rate_up_++;
+            return d;
+        }
+    }
+    return d;
+}

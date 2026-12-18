@@ -64,11 +64,11 @@ void build_link() {
     rc.power_dbm = s_set.power_dbm;
     if (!s_radio.configure(rc)) host_sendf(FrameType::LOG, "ERR radio configure");
     // A possible master ranks the channels by noise first: 5 ms per channel, peak RSSI.
-    static int8_t noise[ChanMgr::kCount];
+    static int8_t noise[ChanScores::kCount];
     const bool scan = s_set.role != Role::SLAVE;
     if (scan) {
-        for (int i = 0; i < ChanMgr::kCount; i++) {
-            s_radio.set_freq((uint16_t)(ChanMgr::kFirst + i * ChanMgr::kStep));
+        for (int i = 0; i < ChanScores::kCount; i++) {
+            s_radio.set_freq((uint16_t)(ChanScores::kFirst + i * ChanScores::kStep));
             s_radio.start_rx();
             esp_rom_delay_us(300);                       // let the AGC settle
             int8_t peak = -127;
@@ -86,8 +86,8 @@ void build_link() {
                       timing_for(s_set.cr), s_set.rdv_mhz);
     s_link->set_clock(clock_now, nullptr);
     if (scan)
-        for (int i = 0; i < ChanMgr::kCount; i++)
-            s_link->seed_noise((uint16_t)(ChanMgr::kFirst + i * ChanMgr::kStep), noise[i]);
+        for (int i = 0; i < ChanScores::kCount; i++)
+            s_link->seed_noise((uint16_t)(ChanScores::kFirst + i * ChanScores::kStep), noise[i]);
     host_set_identity(role_name(s_set.role), s_session);
 }
 

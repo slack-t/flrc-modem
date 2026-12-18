@@ -1,0 +1,236 @@
+#include <unity.h>
+#include "policy.h"
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+constexpr int64_t kS = 1000000;
+constexpr uint16_t kCur = 2440;
+
+DirQuality dq(int8_t rssi, uint8_t loss_q8 = 0, uint8_t crc_strong_q8 = 0, uint32_t pkts = 100,
+              int8_t noise = kNoiseUnknown) {
+    DirQuality d;
+    d.rssi_dbm = rssi;
+    d.loss_q8 = loss_q8;
+    d.crc_strong_q8 = crc_strong_q8;
+    d.pkts = pkts;
+    d.noise_dbm = noise;
+    return d;
+}
+
+PolicyIn in_both(const DirQuality& d, int step, uint16_t chan = kCur, bool m_raised = false,
+                 bool s_raised = false) {
+    PolicyIn in;
+    in.to_master = d;
+    in.to_slave = d;
+    in.step = step;
+    in.chan_mhz = chan;
+    in.m_noise_raised = m_raised;
+    in.s_noise_raised = s_raised;
+    return in;
+}
+
+constexpr uint8_t kLoss8 = 20, kLoss10 = 26;   // 8 % and 10 % of 255
+
+// Runs clean windows every 500 ms from `from` until a decision other than NONE, up to `until`.
+Decision run_until(LinkPolicy& p, const PolicyIn& in, int64_t from, int64_t until, int64_t& at) {
+    for (at = from; at <= until; at += kS / 2) {
+        Decision d = p.evaluate(in, at);
+        if (d.act != Act::NONE) return d;
+    }
+    return Decision{};
+}
+
+void fill_scores(ChanScores& c, int8_t dbm) {
+    for (uint16_t f = 2402; f <= 2480; f += 2)
+        for (int e = 0; e < 2; e++) c.on_survey(f, e, 0, dbm, dbm, 0);
+}
+}  // namespace
+
+static void test_margin_uses_noise_floor_when_above_sensitivity() {
+    TEST_ASSERT_EQUAL(5, LinkPolicy::margin_db(dq(-75, 0, 0, 100, -90), 0));    // floor -90+10
+    TEST_ASSERT_EQUAL(25, LinkPolicy::margin_db(dq(-75), 0));                   // floor = sens -100
+    TEST_ASSERT_EQUAL(31, LinkPolicy::margin_db(dq(-75), 3));
+}
+
+static void test_weak_signal_steps_down_not_channel() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(0, false, 0);
+    Decision d = p.evaluate(in_both(dq(-98, kLoss8), 0), 2 * kS);        // margin 2 dB
+    TEST_ASSERT_EQUAL(Act::RATE_DOWN, d.act);
+    TEST_ASSERT_EQUAL(1, d.step);
+    TEST_ASSERT_EQUAL_UINT32(1, p.rate_downs());
+}
+
+static void test_interference_moves_channel_even_when_weak() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(0, false, 0);
+    Decision d = p.evaluate(in_both(dq(-96, kLoss8), 0, kCur, false, true), 2 * kS);   // margin 4
+    TEST_ASSERT_EQUAL(Act::CHANNEL, d.act);
+    TEST_ASSERT_NOT_EQUAL(kCur, d.mhz);
+    TEST_ASSERT_EQUAL_UINT32(1, p.chan_interference());
+}
+
+static void test_strong_crc_failures_move_channel() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(0, false, 0);
+    Decision d = p.evaluate(in_both(dq(-85, kLoss10, 204), 0), 2 * kS);   // margin 15, 80 % strong CRC
+    TEST_ASSERT_EQUAL(Act::CHANNEL, d.act);
+}
+
+static void test_interference_without_better_channel_steps_down() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    for (uint16_t f = 2402; f <= 2480; f += 2)
+        if (f != kCur) { c.on_interference(f, 0); c.on_interference(f, 0); }   // all others worse
+    LinkPolicy p(c);
+    p.on_rate_applied(0, false, 0);
+    Decision d = p.evaluate(in_both(dq(-85, kLoss10, 204), 0), 2 * kS);
+    TEST_ASSERT_EQUAL(Act::RATE_DOWN, d.act);
+    TEST_ASSERT_EQUAL(1, d.step);
+}
+
+static void test_slowest_step_tries_channel_else_stays() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(3, false, 0);
+    TEST_ASSERT_EQUAL(Act::NONE, p.evaluate(in_both(dq(-105, kLoss8), 3), 2 * kS).act);   // all equal: stay
+    for (int i = 0; i < 10; i++)
+        for (int e = 0; e < 2; e++) c.on_survey(2410, e, 0, -110, -110, 0);           // a quieter one
+    Decision d = p.evaluate(in_both(dq(-105, kLoss8), 3), 3 * kS);
+    TEST_ASSERT_EQUAL(Act::CHANNEL, d.act);
+    TEST_ASSERT_EQUAL_UINT16(2410, d.mhz);
+}
+
+static void test_step_up_after_10s_clean_with_8db_margin() {
+    ChanScores c(2460);
+    LinkPolicy p(c);
+    p.on_rate_applied(1, false, 0);
+    int64_t at;
+    Decision d = run_until(p, in_both(dq(-80), 1), 0, 30 * kS, at);   // margin at step 0: 20 dB
+    TEST_ASSERT_EQUAL(Act::RATE_UP, d.act);
+    TEST_ASSERT_EQUAL(0, d.step);
+    TEST_ASSERT_TRUE(at >= 10 * kS && at <= 11 * kS);
+    // 7 dB of margin at the faster step is not enough.
+    LinkPolicy q(c);
+    q.on_rate_applied(1, false, 0);
+    TEST_ASSERT_EQUAL(Act::NONE, run_until(q, in_both(dq(-93), 1), 0, 60 * kS, at).act);
+}
+
+static void test_failed_trial_returns_one_step_and_doubles_holdoff() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(1, false, 0);
+    int64_t t = 0, at;
+    const int expect[] = {60, 120, 240, 480, 900, 900};
+    for (int i = 0; i < 6; i++) {
+        Decision up = run_until(p, in_both(dq(-80), 1), t, t + 1200 * kS, at);
+        TEST_ASSERT_EQUAL(Act::RATE_UP, up.act);
+        if (i > 0) TEST_ASSERT_TRUE(at - t >= (int64_t)expect[i - 1] * kS);
+        p.on_rate_applied(0, true, at);
+        // The faster step loses 10 % (an interferer would show; here: no better channel).
+        Decision back = run_until(p, in_both(dq(-80, kLoss10), 0), at + kS / 2, at + 6 * kS, t);
+        TEST_ASSERT_EQUAL(Act::RATE_DOWN, back.act);
+        TEST_ASSERT_EQUAL(1, back.step);
+        TEST_ASSERT_EQUAL(expect[i], p.hold_off_s(0));
+        p.on_rate_applied(1, false, t);
+    }
+    TEST_ASSERT_EQUAL_UINT32(6, p.rate_up_fails());
+}
+
+static void test_successful_trial_resets_holdoff() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(1, false, 0);
+    int64_t at, t;
+    run_until(p, in_both(dq(-80), 1), 0, 30 * kS, at);
+    p.on_rate_applied(0, true, at);
+    run_until(p, in_both(dq(-80, kLoss10), 0), at + kS / 2, at + 6 * kS, t);
+    p.on_rate_applied(1, false, t);
+    TEST_ASSERT_EQUAL(60, p.hold_off_s(0));
+    run_until(p, in_both(dq(-80), 1), t, t + 200 * kS, at);
+    p.on_rate_applied(0, true, at);
+    TEST_ASSERT_EQUAL(Act::NONE, run_until(p, in_both(dq(-80), 0), at + kS / 2, at + 6 * kS, t).act);
+    TEST_ASSERT_EQUAL(0, p.hold_off_s(0));
+}
+
+static void test_first_link_skips_settle_recovery_does_not() {
+    ChanScores c(2460);
+    LinkPolicy p(c);
+    p.on_rate_applied(3, false, 0);
+    p.on_first_link(0);
+    int64_t at;
+    Decision d = run_until(p, in_both(dq(-70), 3), 0, 30 * kS, at);
+    TEST_ASSERT_EQUAL(Act::RATE_UP, d.act);
+    TEST_ASSERT_TRUE(at <= 2 * kS);
+    LinkPolicy q(c);
+    q.on_rate_applied(3, false, 0);
+    q.on_link_lost_to_slowest(0);
+    d = run_until(q, in_both(dq(-70), 3), 0, 30 * kS, at);
+    TEST_ASSERT_EQUAL(Act::RATE_UP, d.act);
+    TEST_ASSERT_TRUE(at >= 10 * kS);
+}
+
+static void test_pin_forces_step_and_blocks_climb() {
+    ChanScores c(2460);
+    LinkPolicy p(c);
+    p.on_rate_applied(0, false, 0);
+    p.set_pin(2);
+    Decision d = p.evaluate(in_both(dq(-60), 0), 2 * kS);
+    TEST_ASSERT_EQUAL(Act::RATE_DOWN, d.act);
+    TEST_ASSERT_EQUAL(2, d.step);
+    p.on_rate_applied(2, false, 2 * kS);
+    int64_t at;
+    TEST_ASSERT_EQUAL(Act::NONE, run_until(p, in_both(dq(-60), 2), 3 * kS, 200 * kS, at).act);
+    TEST_ASSERT_EQUAL(Act::NONE, run_until(p, in_both(dq(-104, kLoss8), 2), 200 * kS, 210 * kS, at).act);
+    p.set_pin(-1);
+    TEST_ASSERT_EQUAL(Act::RATE_UP, run_until(p, in_both(dq(-60), 2), 210 * kS, 300 * kS, at).act);
+}
+
+static void test_initial_move_from_rendezvous() {
+    ChanScores c(2460);
+    for (uint16_t f = 2402; f <= 2480; f += 2) c.seed_boot(f, -90);
+    c.seed_boot(2420, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(0, false, 0);
+    p.want_initial_move();
+    Decision d = p.evaluate(in_both(dq(-60), 0, 2460), kS);
+    TEST_ASSERT_EQUAL(Act::CHANNEL, d.act);
+    TEST_ASSERT_EQUAL_UINT16(2420, d.mhz);
+    TEST_ASSERT_EQUAL(Act::NONE, p.evaluate(in_both(dq(-60), 0, 2460), 2 * kS).act);   // one-shot
+}
+
+static void test_few_packets_do_not_trigger_loss_rules() {
+    ChanScores c(2460);
+    LinkPolicy p(c);
+    p.on_rate_applied(0, false, 0);
+    TEST_ASSERT_EQUAL(Act::NONE, p.evaluate(in_both(dq(-70, 128, 0, 4), 0), 2 * kS).act);   // 2 of 4 lost
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_margin_uses_noise_floor_when_above_sensitivity);
+    RUN_TEST(test_weak_signal_steps_down_not_channel);
+    RUN_TEST(test_interference_moves_channel_even_when_weak);
+    RUN_TEST(test_strong_crc_failures_move_channel);
+    RUN_TEST(test_interference_without_better_channel_steps_down);
+    RUN_TEST(test_slowest_step_tries_channel_else_stays);
+    RUN_TEST(test_step_up_after_10s_clean_with_8db_margin);
+    RUN_TEST(test_failed_trial_returns_one_step_and_doubles_holdoff);
+    RUN_TEST(test_successful_trial_resets_holdoff);
+    RUN_TEST(test_first_link_skips_settle_recovery_does_not);
+    RUN_TEST(test_pin_forces_step_and_blocks_climb);
+    RUN_TEST(test_initial_move_from_rendezvous);
+    RUN_TEST(test_few_packets_do_not_trigger_loss_rules);
+    return UNITY_END();
+}
