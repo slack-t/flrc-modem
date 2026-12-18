@@ -98,15 +98,14 @@ Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
     int margin = 127;
     bool loss = false, clean = true, strong_crc = false;
     for (const DirQuality* q : dirs) {
-        if (known(*q)) {
-            int m = margin_db(*q, in.step);
-            if (m < margin) margin = m;
-        }
+        const int m = known(*q) ? margin_db(*q, in.step) : 127;
+        if (m < margin) margin = m;
         if (lossy(*q, kLossPct)) {
             loss = true;
             if (q->crc_strong_q8 > 127) strong_crc = true;
         }
-        if (lossy(*q, kCleanLossPct)) clean = false;
+        // Loss at a strong margin is interference: no reason to stay slow (bench 2026-12-18).
+        if (lossy(*q, kCleanLossPct) && m < kLossDownMarginDb) clean = false;
     }
     if (margin < kDownMarginDb) clean = false;
     if (!clean) clean_since_ = now;
@@ -147,7 +146,7 @@ Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
     }
 
     if (trial_) {
-        if (loss || margin < kDownMarginDb) {
+        if ((loss && margin < kLossDownMarginDb) || margin < kDownMarginDb) {
             const int back = trial_from_ > in.step ? trial_from_ : in.step + 1;
             fail_trial(now);
             d.act = Act::RATE_DOWN;

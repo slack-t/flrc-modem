@@ -73,12 +73,14 @@ void rx_task(void*) {
     }
 }
 
-void send_hello() {
+void send_hello(const char* tok = nullptr) {
     xSemaphoreTake(s_credit_mutex, portMAX_DELAY);
     int credits = free_ingress();
     s_granted = credits;
-    host_sendf(FrameType::HELLO, "fw=" FW_VERSION " mtu=%u credits=%d role=%s session=%04x",
-               (unsigned)kSduMax, credits, s_role, s_session);
+    // `tok` echoes the host's request token, so the host can tell a late answer to an
+    // earlier hello (with a stale free count) from the one it is waiting for.
+    host_sendf(FrameType::HELLO, "fw=" FW_VERSION " mtu=%u credits=%d role=%s session=%04x%s%.8s",
+               (unsigned)kSduMax, credits, s_role, s_session, tok ? " tok=" : "", tok ? tok : "");
     xSemaphoreGive(s_credit_mutex);
 }
 
@@ -104,7 +106,7 @@ void cmd_task(void*) {
         for (char* tok = strtok(c.text, " \t\r\n"); tok && argc < 8; tok = strtok(nullptr, " \t\r\n"))
             argv[argc++] = tok;
         if (argc == 0) continue;
-        if (!strcmp(argv[0], "hello")) { send_hello(); continue; }
+        if (!strcmp(argv[0], "hello")) { send_hello(argc > 1 ? argv[1] : nullptr); continue; }
         if (!strcmp(argv[0], "stats")) { send_stats(); continue; }
         reply[0] = 0;
         bool found = false;

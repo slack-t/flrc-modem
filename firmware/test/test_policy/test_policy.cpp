@@ -155,6 +155,31 @@ static void test_step_up_after_10s_clean_with_8db_margin() {
     TEST_ASSERT_EQUAL(Act::NONE, run_until(q, in_both(dq(-93), 1), 0, 60 * kS, at).act);
 }
 
+static void test_strong_margin_loss_does_not_block_climb() {
+    // Bench 2026-12-18: at step 3, Wi-Fi kept loss above 1 % at 30-40 dB of margin and
+    // the link never climbed back. Loss at >= 10 dB of margin is not a reason to stay slow.
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(3, false, 0);
+    int64_t at;
+    Decision d = run_until(p, in_both(dq(-70, 8), 3), 0, 30 * kS, at);   // 3 % loss, margin 36
+    TEST_ASSERT_EQUAL(Act::RATE_UP, d.act);
+    TEST_ASSERT_TRUE(at <= 11 * kS);
+}
+
+static void test_trial_survives_loss_at_strong_margin() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    for (uint16_t f = 2402; f <= 2480; f += 2)
+        if (f != kCur) { c.on_interference(f, 0); c.on_interference(f, 0); }   // no better channel
+    LinkPolicy p(c);
+    p.on_rate_applied(0, true, 0);                                        // trial at step 0
+    Decision d = p.evaluate(in_both(dq(-75, kLoss8), 0), 2 * kS);         // margin 25, 8 % loss
+    TEST_ASSERT_NOT_EQUAL(Act::RATE_DOWN, d.act);
+    TEST_ASSERT_EQUAL_UINT32(0, p.rate_up_fails());
+}
+
 static void test_failed_trial_returns_one_step_and_doubles_holdoff() {
     ChanScores c(2460);
     fill_scores(c, -100);
@@ -167,8 +192,8 @@ static void test_failed_trial_returns_one_step_and_doubles_holdoff() {
         TEST_ASSERT_EQUAL(Act::RATE_UP, up.act);
         if (i > 0) TEST_ASSERT_TRUE(at - t >= (int64_t)expect[i - 1] * kS);
         p.on_rate_applied(0, true, at);
-        // The faster step loses 10 % (an interferer would show; here: no better channel).
-        Decision back = run_until(p, in_both(dq(-80, kLoss10), 0), at + kS / 2, at + 6 * kS, t);
+        // The faster step loses 10 % near the limit (margin 8 dB).
+        Decision back = run_until(p, in_both(dq(-92, kLoss10), 0), at + kS / 2, at + 6 * kS, t);
         TEST_ASSERT_EQUAL(Act::RATE_DOWN, back.act);
         TEST_ASSERT_EQUAL(1, back.step);
         TEST_ASSERT_EQUAL(expect[i], p.hold_off_s(0));
@@ -185,7 +210,7 @@ static void test_successful_trial_resets_holdoff() {
     int64_t at, t;
     run_until(p, in_both(dq(-80), 1), 0, 30 * kS, at);
     p.on_rate_applied(0, true, at);
-    run_until(p, in_both(dq(-80, kLoss10), 0), at + kS / 2, at + 6 * kS, t);
+    run_until(p, in_both(dq(-92, kLoss10), 0), at + kS / 2, at + 6 * kS, t);   // margin 8, 10 % loss
     p.on_rate_applied(1, false, t);
     TEST_ASSERT_EQUAL(60, p.hold_off_s(0));
     run_until(p, in_both(dq(-80), 1), t, t + 200 * kS, at);
@@ -279,6 +304,8 @@ int main() {
     RUN_TEST(test_interference_without_better_channel_stays_when_strong);
     RUN_TEST(test_loss_near_the_limit_still_steps_down);
     RUN_TEST(test_missing_packets_at_strong_signal_move_channel);
+    RUN_TEST(test_strong_margin_loss_does_not_block_climb);
+    RUN_TEST(test_trial_survives_loss_at_strong_margin);
     RUN_TEST(test_slowest_step_tries_channel_else_stays);
     RUN_TEST(test_step_up_after_10s_clean_with_8db_margin);
     RUN_TEST(test_failed_trial_returns_one_step_and_doubles_holdoff);

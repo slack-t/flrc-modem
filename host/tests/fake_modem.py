@@ -11,12 +11,18 @@ class FakeModem:
     and returns credits only when told to (grant) — so a lost CREDIT frame can be
     simulated by never granting."""
 
-    def __init__(self, free=2):
+    def __init__(self, free=2, model_buffers=False, hello_delay=0.0):
         self.port = self.baudrate = self.timeout = None
         self.dtr = self.rts = False
         self.free = free
         self.data = []
         self.hellos = 0
+        # model_buffers: DATA takes a free buffer; one arriving with none is an overrun
+        # (dropped, as the firmware's ingress_overrun). hello_delay: HELLO answers late,
+        # with the free count taken when the command arrived (as the firmware does).
+        self.model_buffers = model_buffers
+        self.hello_delay = hello_delay
+        self.overrun = 0
         self.stats_text = "link_up=1 rate_kbps=975"   # answer to the `stats` command
         self._dec = hl.Decoder()
         self._out = bytearray()
@@ -32,13 +38,23 @@ class FakeModem:
 
     def write(self, b):
         for ftype, _seq, payload in self._dec.feed(bytes(b)):
-            if ftype == hl.CMD and payload == b"hello":
+            if ftype == hl.CMD and payload.split(b" ")[0] == b"hello":
                 self.hellos += 1
-                self._emit(hl.HELLO, f"fw=fake mtu=2048 credits={self.free} role=auto "
-                                     f"session=0001".encode())
+                args = payload.split(b" ")[1:]
+                tok = f" tok={args[0].decode()}" if args else ""
+                text = (f"fw=fake mtu=2048 credits={self.free} role=auto session=0001{tok}").encode()
+                if self.hello_delay:
+                    threading.Timer(self.hello_delay, self._emit, (hl.HELLO, text)).start()
+                else:
+                    self._emit(hl.HELLO, text)
             elif ftype == hl.CMD and payload == b"stats":
                 self._emit(hl.STATS, self.stats_text.encode())
             elif ftype == hl.DATA:
+                if self.model_buffers:
+                    if self.free <= 0:
+                        self.overrun += 1
+                        continue
+                    self.free -= 1
                 self.data.append(payload)
         return len(b)
 

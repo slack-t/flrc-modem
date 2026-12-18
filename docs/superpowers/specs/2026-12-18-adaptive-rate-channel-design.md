@@ -190,6 +190,8 @@ The master evaluates every 500 ms, in this order. The first rule that fires wins
    - margin < 3 dB, or
    - loss > 5 % that rule 1 didn't take, at margin < 10 dB (amended: above that a
      slower step cannot help; the rate stays and the ARQ resends)
+   The same holds for rule 3's "loss < 1 %" and for failing a trial: loss at ≥ 10 dB
+   of margin neither blocks a climb nor fails a trial (bench 2026-12-18).
 
    → step down one rate, immediately. Repeat after the switch settles if still true.
    At the slowest step there is nothing lower: try a channel move if one scores better

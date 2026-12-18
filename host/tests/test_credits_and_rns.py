@@ -1,4 +1,5 @@
 import pathlib
+import threading
 import time
 
 import pytest
@@ -35,6 +36,26 @@ def test_no_resync_while_credits_flow(fake):
                 fake.grant(2)
             dev.send_sdu(bytes([i + 1]), timeout=1)
         assert fake.hellos == hellos
+
+
+def test_late_hello_answer_does_not_overrun(monkeypatch):
+    """Bench 2026-12-18: a slow HELLO made the host ask twice; the second, stale answer
+    reset the credit count after the first one's credits were spent, and the device
+    dropped the extra SDUs (ingress_overrun)."""
+    m = FakeModem(free=0, model_buffers=True, hello_delay=0.7)
+    monkeypatch.setattr(device_mod.serial, "Serial", lambda: m)
+    m.hello_delay = 0.0
+    with Device("fake") as dev:
+        m.hello_delay = 0.7
+        threading.Timer(0.2, lambda: setattr(m, "free", 2)).start()   # freed; CREDIT lost
+        for i in range(4):
+            try:
+                dev.send_sdu(bytes([i + 1]), timeout=3.5)
+            except TimeoutError:
+                break
+        time.sleep(1.0)
+    assert m.overrun == 0
+    assert len(m.data) == 2
 
 
 class _AnyDefaults:

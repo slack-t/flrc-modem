@@ -25,6 +25,8 @@ class Device:
         self._rx = queue.Queue()
         self._resp = queue.Queue()
         self._stats = queue.Queue()
+        self._hello_n = 0
+        self._hello_tok = None
         self._cmd_lock = threading.Lock()
         self._tx_lock = threading.Lock()
         self._send_gate = threading.Lock()
@@ -99,6 +101,10 @@ class Device:
         elif ftype == hl.HELLO:
             info = dict(kv.split("=", 1) for kv in payload.decode().split() if "=" in kv)
             with self._cv:
+                # An answer to an earlier hello carries a stale free count: taking it
+                # after spending the newer one's credits would overrun the device.
+                if "tok" in info and info["tok"] != self._hello_tok:
+                    return
                 self._credits = int(info.get("credits", 0))
                 self._hello = info
                 self._cv.notify_all()
@@ -124,11 +130,14 @@ class Device:
 
     def hello(self, timeout=3.0) -> dict:
         with self._cmd_lock:
-            with self._cv:
-                self._hello = None
             deadline = time.time() + timeout
             while time.time() < deadline:
-                self._send(hl.CMD, b"hello")
+                with self._cv:
+                    self._hello = None
+                    self._hello_n = (self._hello_n + 1) & 0xFFFF
+                    self._hello_tok = f"{self._hello_n:x}"   # only this request's answer counts
+                    tok = self._hello_tok
+                self._send(hl.CMD, b"hello " + tok.encode())
                 with self._cv:
                     self._cv.wait_for(lambda: self._hello is not None or self.error, 0.5)
                     if self.error:
