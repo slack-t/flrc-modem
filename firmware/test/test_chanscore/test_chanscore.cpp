@@ -1,0 +1,106 @@
+#include <unity.h>
+#include "chanscore.h"
+
+void setUp() {}
+void tearDown() {}
+
+namespace {
+constexpr int64_t kS = 1000000;
+
+void survey_all(ChanScores& c, int end, int step, int8_t dbm, int64_t now) {
+    for (uint16_t f = 2402; f <= 2480; f += 2) c.on_survey(f, end, step, dbm, dbm, now);
+}
+}  // namespace
+
+static void test_interference_penalty_decays_half_life_5min() {
+    ChanScores c(2460);
+    survey_all(c, 0, 0, -100, 0);
+    survey_all(c, 1, 0, -100, 0);
+    float base = c.score(2420, 0, 0);
+    c.on_interference(2420, 0);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, base + 10, c.score(2420, 0, 0));
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, base + 5, c.score(2420, 0, 300 * kS));
+    TEST_ASSERT_FLOAT_WITHIN(0.2f, base, c.score(2420, 0, 1800 * kS));
+}
+
+static void test_worse_end_counts() {
+    ChanScores c(2460);
+    c.on_survey(2420, 0, 0, -100, -100, 0);
+    c.on_survey(2420, 1, 0, -80, -80, 0);      // A: quiet here, loud at the far end
+    c.on_survey(2440, 0, 0, -95, -95, 0);
+    c.on_survey(2440, 1, 0, -95, -95, 0);      // B: medium at both
+    TEST_ASSERT_TRUE(c.score(2440, 0, 0) < c.score(2420, 0, 0));
+}
+
+static void test_busy_channel_scores_worse() {
+    ChanScores c(2460);
+    for (int i = 0; i < 5; i++) {
+        c.on_survey(2420, 0, 0, -70, -100, 0);  // bursty: peaks far above the average
+        c.on_survey(2420, 1, 0, -70, -100, 0);
+        c.on_survey(2440, 0, 0, -99, -99, 0);
+        c.on_survey(2440, 1, 0, -99, -99, 0);
+    }
+    TEST_ASSERT_TRUE(c.score(2440, 0, 0) < c.score(2420, 0, 0));
+}
+
+static void test_noise_raised_compares_same_step_only() {
+    ChanScores c(2460);
+    for (int i = 0; i < 5; i++) c.on_survey(2420, 1, 0, -100, -100, 0);
+    TEST_ASSERT_FALSE(c.noise_raised(2420, 1, 3, -97, 0));    // no step-3 history
+    TEST_ASSERT_FALSE(c.noise_raised(2420, 1, 0, -97, 0));    // +3 dB: not raised
+    TEST_ASSERT_TRUE(c.noise_raised(2420, 1, 0, -90, 0));     // +10 dB
+    TEST_ASSERT_TRUE(c.noise_raised(2420, 1, 0, -100, 80));   // busy 31 % over a quiet history
+    TEST_ASSERT_FALSE(c.noise_raised(2420, 0, 0, -90, 0));    // other end has no history
+}
+
+static void test_score_converts_between_steps() {
+    ChanScores c(2460);
+    c.on_survey(2420, 0, 3, -111, -111, 0);    // measured at step 3 (0.3 MHz)
+    c.on_survey(2420, 1, 3, -111, -111, 0);
+    c.on_survey(2440, 0, 0, -104, -104, 0);    // measured at step 0
+    c.on_survey(2440, 1, 0, -104, -104, 0);
+    // At step 0, 2420 reads -105 (-111 + 6): quieter than 2440 by 1 dB.
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, -105, c.score(2420, 0, 0));
+    TEST_ASSERT_TRUE(c.score(2420, 0, 0) < c.score(2440, 0, 0));
+}
+
+static void test_best_needs_3db_gain_and_prefers_distance() {
+    ChanScores c(2460);
+    survey_all(c, 0, 0, -98, 0);
+    survey_all(c, 1, 0, -98, 0);
+    uint16_t to = 0;
+    TEST_ASSERT_EQUAL(0, c.best(0, 0, 2420, to));             // all equal: no move
+    c.on_survey(2424, 0, 0, -102, -102, 0);
+    c.on_survey(2424, 1, 0, -102, -102, 0);
+    TEST_ASSERT_EQUAL(0, c.best(0, 0, 2420, to));             // one sample at -102: smoothed to -99, only 1 dB better
+    for (int i = 0; i < 10; i++) {
+        c.on_survey(2424, 0, 0, -110, -110, 0);
+        c.on_survey(2424, 1, 0, -110, -110, 0);
+        c.on_survey(2470, 0, 0, -110, -110, 0);
+        c.on_survey(2470, 1, 0, -110, -110, 0);
+    }
+    TEST_ASSERT_EQUAL(1, c.best(0, 0, 2420, to));
+    TEST_ASSERT_EQUAL_UINT16(2470, to);                        // equal score, farther away
+}
+
+static void test_boot_seed_is_used_until_surveyed() {
+    ChanScores c(2460);
+    c.seed_boot(2420, -100);
+    c.seed_boot(2440, -80);
+    TEST_ASSERT_TRUE(c.score(2420, 0, 0) < c.score(2440, 0, 0));
+    uint16_t to = 0;
+    TEST_ASSERT_EQUAL(1, c.best(0, 0, 2440, to));
+    TEST_ASSERT_EQUAL_UINT16(2420, to);
+}
+
+int main() {
+    UNITY_BEGIN();
+    RUN_TEST(test_interference_penalty_decays_half_life_5min);
+    RUN_TEST(test_worse_end_counts);
+    RUN_TEST(test_busy_channel_scores_worse);
+    RUN_TEST(test_noise_raised_compares_same_step_only);
+    RUN_TEST(test_score_converts_between_steps);
+    RUN_TEST(test_best_needs_3db_gain_and_prefers_distance);
+    RUN_TEST(test_boot_seed_is_used_until_surveyed);
+    return UNITY_END();
+}
