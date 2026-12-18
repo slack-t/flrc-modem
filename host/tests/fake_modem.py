@@ -42,6 +42,7 @@ class FakeModem:
                 self.hellos += 1
                 args = payload.split(b" ")[1:]
                 tok = f" tok={args[0].decode()}" if args else ""
+                self.last_hello_tok = args[0].decode() if args else None
                 text = (f"fw=fake mtu=2048 credits={self.free} role=auto session=0001{tok}").encode()
                 if self.hello_delay:
                     threading.Timer(self.hello_delay, self._emit, (hl.HELLO, text)).start()

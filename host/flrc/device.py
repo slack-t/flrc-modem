@@ -131,19 +131,25 @@ class Device:
     def hello(self, timeout=3.0) -> dict:
         with self._cmd_lock:
             deadline = time.time() + timeout
+            with self._cv:
+                # One token per call: an answer to any of this call's requests is exact
+                # (no DATA goes out meanwhile); answers arriving after the call are stale.
+                self._hello = None
+                self._hello_n = (self._hello_n + 1) & 0xFFFF
+                self._hello_tok = f"{self._hello_n:x}"
+                tok = self._hello_tok
             while time.time() < deadline:
-                with self._cv:
-                    self._hello = None
-                    self._hello_n = (self._hello_n + 1) & 0xFFFF
-                    self._hello_tok = f"{self._hello_n:x}"   # only this request's answer counts
-                    tok = self._hello_tok
                 self._send(hl.CMD, b"hello " + tok.encode())
                 with self._cv:
                     self._cv.wait_for(lambda: self._hello is not None or self.error, 0.5)
                     if self.error:
+                        self._hello_tok = None
                         raise DeviceError(self.error)
                     if self._hello is not None:
+                        self._hello_tok = None     # any later answer is stale
                         return dict(self._hello)
+            with self._cv:
+                self._hello_tok = None
         raise TimeoutError("no HELLO from device")
 
     def command(self, line: str, timeout=2.0) -> str:
@@ -206,7 +212,7 @@ class Device:
                 if time.time() >= deadline:
                     raise TimeoutError("no credit from device")
                 try:
-                    self.hello(timeout=min(1.0, max(0.1, deadline - time.time())))
+                    self.hello(timeout=min(3.0, max(0.1, deadline - time.time())))
                 except TimeoutError:
                     pass
             self._send(hl.DATA, data)

@@ -58,6 +58,19 @@ def test_late_hello_answer_does_not_overrun(monkeypatch):
     assert len(m.data) == 2
 
 
+def test_hello_answer_after_the_call_is_ignored(fake):
+    """Bench 2026-12-18 (ingress_overrun=1 after the token fix): a second answer to a
+    finished hello call arrived after later CREDIT grants were spent and reset the
+    count to a stale value."""
+    from flrc import hostlink as hl
+    with Device("fake") as dev:
+        dev.hello()                                    # answered: the call is over
+        tok = fake.last_hello_tok
+        before = dev.credits
+        dev._dispatch(hl.HELLO, f"fw=fake credits=9 tok={tok}".encode())   # a late duplicate
+        assert dev.credits == before
+
+
 class _AnyDefaults:
     """Stands in for the running Reticulum instance the Interface base class asks
     for its ingress-control defaults."""
