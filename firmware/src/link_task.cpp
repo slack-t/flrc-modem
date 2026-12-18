@@ -142,26 +142,32 @@ void publish_state() {
     xSemaphoreGive(s_state_mutex);
 }
 
-// `channels`: one LOG line per channel, then the RESP. Runs in the link task, which
-// owns the scores.
-void send_channels() {
+// `channels`: the link task (which owns the scores) only copies them into a snapshot;
+// cmd_task formats and sends, so a slow host never blocks the radio.
+struct ChanRow { uint16_t mhz; float score, ma, mp, sa, sp; bool m, s; long age_s; bool cur; };
+ChanRow s_chan_rows[ChanScores::kCount];
+int s_chan_step = 0;
+SemaphoreHandle_t s_chan_done;
+
+void snapshot_channels() {
     const ChanScores& sc = s_link->scores();
     const int step = s_link->step();
     const int64_t now = esp_timer_get_time();
-    for (uint16_t f = ChanScores::kFirst; f <= ChanScores::kLast; f += ChanScores::kStep) {
-        float ma = 0, mp = 0, sa = 0, sp = 0;
-        const bool m = sc.end_noise(f, 0, step, ma, mp), sl = sc.end_noise(f, 1, step, sa, sp);
+    int i = 0;
+    for (uint16_t f = ChanScores::kFirst; f <= ChanScores::kLast && i < ChanScores::kCount;
+         f += ChanScores::kStep, i++) {
+        ChanRow& r = s_chan_rows[i];
+        r = ChanRow{};
+        r.mhz = f;
+        r.m = sc.end_noise(f, 0, step, r.ma, r.mp);
+        r.s = sc.end_noise(f, 1, step, r.sa, r.sp);
+        r.score = sc.score(f, step, now);
         const int64_t last = sc.last_sample_us(f);
-        char a[4][8];
-        snprintf(a[0], 8, m ? "%.0f" : "-", ma);
-        snprintf(a[1], 8, sl ? "%.0f" : "-", sa);
-        snprintf(a[2], 8, m ? "%.0f" : "-", mp);
-        snprintf(a[3], 8, sl ? "%.0f" : "-", sp);
-        host_sendf(FrameType::LOG, "CHAN mhz=%u score=%.1f m_avg=%s s_avg=%s m_peak=%s s_peak=%s age_s=%ld%s",
-                   f, sc.score(f, step, now), a[0], a[1], a[2], a[3],
-                   last > 0 ? (long)((now - last) / 1000000) : -1L, f == s_link->current_freq() ? " current" : "");
+        r.age_s = last > 0 ? (long)((now - last) / 1000000) : -1L;
+        r.cur = f == s_link->current_freq();
     }
-    host_sendf(FrameType::RESP, "OK channels=%d step=%d", ChanScores::kCount, step);
+    s_chan_step = step;
+    xSemaphoreGive(s_chan_done);
 }
 
 void link_task(void*) {
@@ -174,7 +180,7 @@ void link_task(void*) {
         if (s_restart.exchange(false)) build_link();
         if (s_power_pending.exchange(false)) s_radio.set_power(s_set.power_dbm);
         if (s_rate_pending.exchange(false)) s_link->set_rate_pin(s_set.rate);
-        if (s_channels_req.exchange(false)) send_channels();
+        if (s_channels_req.exchange(false)) snapshot_channels();
         // Feed host SDUs while the send stream has room for them.
         if (!host_loop_mode()) {
             Sdu* s;
@@ -252,9 +258,23 @@ void cmd_range(int argc, char** argv, char* reply, size_t cap) {
     snprintf(reply, cap, "OK range=%d prop_us=%u", km, (unsigned)(km * 3336 / 1000));
 }
 
-void cmd_channels(int, char**, char* reply, size_t) {
-    s_channels_req = true;                      // the link task replies (it owns the scores)
-    reply[0] = 0;
+void cmd_channels(int, char**, char* reply, size_t n) {
+    xSemaphoreTake(s_chan_done, 0);              // drop a stale completion
+    s_channels_req = true;
+    if (xSemaphoreTake(s_chan_done, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        snprintf(reply, n, "ERR channels: link task busy");
+        return;
+    }
+    for (const ChanRow& r : s_chan_rows) {
+        char a[4][8];
+        snprintf(a[0], 8, r.m ? "%.0f" : "-", r.ma);
+        snprintf(a[1], 8, r.s ? "%.0f" : "-", r.sa);
+        snprintf(a[2], 8, r.m ? "%.0f" : "-", r.mp);
+        snprintf(a[3], 8, r.s ? "%.0f" : "-", r.sp);
+        host_sendf(FrameType::LOG, "CHAN mhz=%u score=%.1f m_avg=%s s_avg=%s m_peak=%s s_peak=%s age_s=%ld%s",
+                   r.mhz, r.score, a[0], a[1], a[2], a[3], r.age_s, r.cur ? " current" : "");
+    }
+    snprintf(reply, n, "OK channels=%d step=%d", ChanScores::kCount, s_chan_step);
 }
 
 void cmd_save(int, char**, char* reply, size_t cap) {
@@ -284,6 +304,7 @@ void link_start(const Settings& s, uint16_t session) {
     esp_efuse_mac_get_default(mac);
     s_mac_lo = (uint32_t)mac[2] << 24 | (uint32_t)mac[3] << 16 | (uint32_t)mac[4] << 8 | mac[5];
     s_state_mutex = xSemaphoreCreateMutex();
+    s_chan_done = xSemaphoreCreateBinary();
     strcpy(s_state, "link=INIT");
     host_set_stats_extra(stats_extra);
     host_register_cmd("role", cmd_role);
