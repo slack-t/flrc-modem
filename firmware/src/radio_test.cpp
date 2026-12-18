@@ -10,6 +10,7 @@
 namespace {
 struct Job { char kind; int a, b; };   // 't' tx(n,len) / 'r' rx(seconds) / 'f' fault
 QueueHandle_t s_jobs;
+Sx1280* s_radio_ref = nullptr;   // set by rtest_poll (the link task owns the radio)
 std::atomic<bool> s_stop{false};
 constexpr int kChunk = 32;
 
@@ -112,12 +113,20 @@ void cmd_rtest(int argc, char** argv, char* reply, size_t cap) {
         if (j.a < 1) { snprintf(reply, cap, "ERR seconds>=1"); return; }
     } else if (argc == 2 && !strcmp(argv[1], "fault")) {
         j = {'f', 0, 0};                  // test hook: chip reset without reconfiguration
+    } else if (argc == 3 && !strcmp(argv[1], "rssi_offset")) {
+        const int db = atoi(argv[2]);
+        if (db < 0 || db > 60) { snprintf(reply, cap, "ERR rssi_offset 0..60"); return; }
+        if (!s_radio_ref) { snprintf(reply, cap, "ERR busy"); return; }
+        s_radio_ref->set_rssi_offset((int8_t)db);   // test only, never saved
+        snprintf(reply, cap, "OK rssi_offset=%d", db);
+        return;
     } else if (argc == 2 && !strcmp(argv[1], "stop")) {
         s_stop = true;
         snprintf(reply, cap, "OK");
         return;
     } else {
-        snprintf(reply, cap, "ERR usage: rtest tx <n> <len> | rtest rx <seconds> | rtest fault | rtest stop");
+        snprintf(reply, cap,
+                 "ERR usage: rtest tx <n> <len> | rtest rx <seconds> | rtest fault | rtest rssi_offset <dB> | rtest stop");
         return;
     }
     if (xQueueSend(s_jobs, &j, 0) != pdTRUE) { snprintf(reply, cap, "ERR busy"); return; }
@@ -131,6 +140,7 @@ void rtest_register() {
 }
 
 bool rtest_poll(Sx1280& radio) {
+    s_radio_ref = &radio;
     Job j;
     if (xQueueReceive(s_jobs, &j, 0) != pdTRUE) return false;
     if (j.kind == 'f') {

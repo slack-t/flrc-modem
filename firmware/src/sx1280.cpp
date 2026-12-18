@@ -325,7 +325,7 @@ bool Sx1280::read_rx(RxPacket& out) {
         g_stats.radio_crc++;
         out.len = 0;
         out.crc_ok = false;
-        out.rssi = 0;
+        out.rssi = pkt_rssi();                     // a strong corrupted packet points to interference
         return true;
     }
     memset(txb_, 0, 4);
@@ -340,17 +340,26 @@ bool Sx1280::read_rx(RxPacket& out) {
     for (uint8_t i = 0; i < len; i++) out.data[i] = rxb_[3 + i] ^ kWhite.seq[i];
     out.len = len;
     out.crc_ok = true;
+    out.rssi = pkt_rssi();
+    g_stats.radio_rx++;
+    return !busy_fault_;
+}
+
+int8_t Sx1280::offset_rssi(int raw) const {
+    const int v = raw - rssi_offset_.load();
+    return (int8_t)(v < -127 ? -127 : (v > 0 ? 0 : v));
+}
+
+int8_t Sx1280::pkt_rssi() {
     memset(txb_, 0, 7);
     txb_[0] = OP_GET_PKT_STATUS;
     xfer(7, true);
-    out.rssi = (int8_t)(-(int)rxb_[3] / 2);
-    g_stats.radio_rx++;
-    return !busy_fault_;
+    return offset_rssi(-(int)rxb_[3] / 2);
 }
 
 int8_t Sx1280::noise_rssi() {
     memset(txb_, 0, 3);
     txb_[0] = OP_GET_RSSI_INST;
     xfer(3, true);
-    return (int8_t)(-(int)rxb_[2] / 2);
+    return offset_rssi(-(int)rxb_[2] / 2);
 }

@@ -165,6 +165,7 @@ Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
         if (scores_.best(in.step, now, in.chan_mhz, to)) {
             d.act = Act::CHANNEL;
             d.mhz = to;
+            d.interference = true;
             return d;
         }
     }

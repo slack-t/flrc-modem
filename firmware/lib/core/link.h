@@ -28,7 +28,8 @@ public:
          uint32_t prop_us = 0, uint16_t rdv_mhz = 2460);
     // Manual mode, configured the same on both boards: one fixed step with this timing,
     // used for rendezvous too; no automatic rate changes.
-    void set_fixed_step(int step, const MacTiming& t);
+    // `kbps`: the coded rate to report (0 = the step's own).
+    void set_fixed_step(int step, const MacTiming& t, uint16_t kbps = 0);
     // Pins a step (-1 = automatic). Acted on only while this board is master; the
     // link still finds its peer at the slowest step and then switches to the pin.
     void set_rate_pin(int step) { if (!fixed_) policy_.set_pin(step); }
@@ -141,6 +142,10 @@ private:
     uint32_t prop_us_;
     bool fixed_ = false;
     MacTiming fixed_t_{};
+    uint16_t fixed_kbps_ = 0;
+    bool want_chan_interf_ = false;  // the wanted move is away from interference
+    bool sw_interf_ = false;
+    uint32_t chan_survey_better_ = 0;
     bool from_rdv_ = true;           // the next link-up is a first link from rendezvous
     bool arq_held_ = false;
     bool can_revert_rate_ = false;   // slave: changed rate, master not heard at the new one yet

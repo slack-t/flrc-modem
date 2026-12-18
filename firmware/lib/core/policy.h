@@ -18,6 +18,7 @@ struct Decision {
     Act act = Act::NONE;
     uint8_t step = 0;     // RATE_*: the new step
     uint16_t mhz = 0;     // CHANNEL: the new channel
+    bool interference = false;   // CHANNEL: moving away from interference (rule 1)
 };
 
 // The master's decision table (design §5.2), first rule wins:

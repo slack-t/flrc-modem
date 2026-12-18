@@ -18,9 +18,10 @@ Link::Link(RadioPort& radio, Role role, uint32_t mac_lo, uint16_t session, SduSi
     radio_.set_step(kSlowestStep);
 }
 
-void Link::set_fixed_step(int step, const MacTiming& t) {
+void Link::set_fixed_step(int step, const MacTiming& t, uint16_t kbps) {
     fixed_ = true;
     fixed_t_ = t;
+    fixed_kbps_ = kbps;
     policy_.set_pin(step);
     radio_.set_step(step);
     mac_.set_timing(t);
@@ -73,6 +74,7 @@ bool Link::master_switch_due(uint16_t frame, int64_t now_us) {
     if (sw_kind_ == SwKind::CHANNEL) {
         tune(sw_to_, now_us);                           // this burst goes out on the new channel
         chan_switch_++;
+        if (!sw_interf_) chan_survey_better_++;
         return false;
     }
     const int from = radio_.step(), to = sw_to_;
@@ -89,6 +91,7 @@ void Link::switch_fields(Control& c) {
         if (want_chan_) {
             sw_kind_ = SwKind::CHANNEL;
             sw_to_ = want_chan_to_;
+            sw_interf_ = want_chan_interf_;
         } else {
             sw_kind_ = SwKind::RATE;
             sw_to_ = want_rate_to_;
@@ -472,6 +475,7 @@ void Link::evaluate(int64_t now_us) {
     if (d.act == Act::CHANNEL) {
         want_chan_ = true;
         want_chan_to_ = d.mhz;
+        want_chan_interf_ = d.interference;
     } else if (d.act == Act::RATE_DOWN || d.act == Act::RATE_UP) {
         want_rate_ = true;
         want_rate_to_ = d.step;
@@ -502,6 +506,13 @@ void Link::fill_stats(Stats& s) const {
     s.chan_switch = chan_switch_;
     s.chan_fallback = chan_fallback_;
     s.chan_revert = chan_revert_;
+    s.chan_interference = policy_.chan_interference();
+    s.chan_survey_better = chan_survey_better_;
+    s.rate_down = rate_down_;
+    s.rate_up = rate_up_;
+    s.rate_up_failed = policy_.rate_up_fails();
+    s.rate_revert = rate_revert_;
+    s.rate_fallback = rate_fallback_;
 }
 
 size_t Link::format_state(char* out, size_t cap) const {
@@ -516,14 +527,19 @@ size_t Link::format_state(char* out, size_t cap) const {
                      "role=%s link=%s link_up=%d down_reason=%s rendezvous=%d rssi=%d peer_per_q8=%u "
                      "my_per_q8=%u per_q8=%u queue_pkts=%u rx_stalled=%d frame=%u chan=%u chan_mhz=%u "
                      "chan_loss_pm=%u airtime_tx_us=%llu airtime_rx_us=%llu acked_bytes=%llu "
-                     "delivered_bytes=%llu",
+                     "delivered_bytes=%llu rate_step=%d rate_kbps=%u margin_db=%d noise_dbm=%d "
+                     "peer_noise_dbm=%d busy_pm=%u peer_busy_pm=%u surveys=%lu",
                      mac_.role() == Role::MASTER ? "master" : "slave",
                      mac_.link_up() ? "UP" : "DOWN", mac_.link_up() ? 1 : 0,
                      *mac_.down_reason() ? mac_.down_reason() : "-",
                      mac_.in_rendezvous() ? 1 : 0, peer_rssi_, peer_per_q8_, my_per_q8_, my_per_q8_,
                      tx_.queue_pkts(bursts_ + 1), rx_.stalled() ? 1 : 0, mac_.frame(), freq_, freq_,
                      loss_pm_, air_tx, air_rx, acked_bytes(),
-                     (unsigned long long)rx_.stats().bytes_delivered);
+                     (unsigned long long)rx_.stats().bytes_delivered, radio_.step(),
+                     (unsigned)(fixed_ && fixed_kbps_ ? fixed_kbps_ : phy_step(radio_.step()).coded_kbps),
+                     policy_.last_margin_db(), rx_last_.noise_dbm, peer_noise_,
+                     (unsigned)(rx_last_.busy_q8 * 1000u / 255u), (unsigned)(peer_busy_ * 1000u / 255u),
+                     (unsigned long)surveys_);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
 

@@ -441,10 +441,19 @@ static void test_state_reports_required_keys() {
     Sim s(0, 0, 0);
     Source src(8, 500);
     s.run(2000000, &src, nullptr);
-    char st[512];
+    char st[1024];
     s.a->format_state(st, sizeof st);
     printf("%s\n", st);
     TEST_ASSERT_EQUAL(1, key_value(st, "link_up="));
+    TEST_ASSERT_EQUAL(0, key_value(st, "rate_step="));
+    TEST_ASSERT_EQUAL(975, key_value(st, "rate_kbps="));
+    TEST_ASSERT_TRUE(strstr(st, " margin_db=") != nullptr);
+    TEST_ASSERT_TRUE(strstr(st, " noise_dbm=-") != nullptr);
+    TEST_ASSERT_TRUE(strstr(st, " peer_noise_dbm=-") != nullptr);
+    key_value(st, " busy_pm=");
+    key_value(st, "peer_busy_pm=");
+    TEST_ASSERT_TRUE(key_value(st, "surveys=") >= 1);
+    TEST_ASSERT_TRUE(strlen(st) < 900);              // fits the link task's state buffer
     TEST_ASSERT_TRUE(key_value(st, "chan_mhz=") >= 2402);
     key_value(st, "per_q8=");
     Stats sa{};
@@ -457,9 +466,13 @@ static void test_state_reports_required_keys() {
     TEST_ASSERT_TRUE(key_value(st, "airtime_rx_us=") > 0);
     // Acknowledged stream bytes: at least the SDU bytes the peer got.
     TEST_ASSERT_TRUE(key_value(st, "acked_bytes=") >= s.nb.got_bytes);
-    char sb[512];
+    char sb[1024];
     s.b->format_state(sb, sizeof sb);
     TEST_ASSERT_EQUAL((double)s.nb.got_bytes, (double)key_value(sb, "delivered_bytes="));
+    Stats sa2{};
+    s.a->fill_stats(sa2);
+    TEST_ASSERT_EQUAL(0, sa2.rate_down + sa2.rate_up + sa2.rate_up_failed + sa2.rate_revert);
+    TEST_ASSERT_EQUAL(0, sa2.chan_interference + sa2.chan_survey_better);
 }
 
 // --- simulator signal model ---

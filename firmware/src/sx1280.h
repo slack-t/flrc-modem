@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/spi_master.h"
@@ -24,6 +25,10 @@ public:
     // New TX power on the running radio (standby, SetTxParams, back to RX); kept by recover().
     void set_power(int8_t dbm);
     void inject_chip_reset() { hw_reset(); }
+    // Test hook (`rtest rssi_offset`): subtracted from every RSSI the board measures,
+    // so the bench can play a weak link. Safe to set from another task; never saved.
+    void set_rssi_offset(int8_t db) { rssi_offset_ = db; }
+    int8_t rssi_offset() const { return rssi_offset_; }
 
 private:
     static void IRAM_ATTR dio1_isr(void* arg);
@@ -44,6 +49,9 @@ private:
     TaskHandle_t irq_task_ = nullptr;
     RadioConfig cfg_;
     int step_ = 0;
+    std::atomic<int8_t> rssi_offset_{0};
+    int8_t pkt_rssi();                              // GetPacketStatus RSSI, offset applied
+    int8_t offset_rssi(int raw) const;
     uint8_t pkt_len_ = 0;          // payload length currently in the packet params
     bool busy_fault_ = false;
     bool in_recover_ = false;

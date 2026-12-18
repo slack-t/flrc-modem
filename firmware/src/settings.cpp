@@ -27,6 +27,8 @@ Settings settings_load() {
     if (nvs_get_u8(h, "cr", &u8) == ESP_OK && (u8 == 12 || u8 == 34 || u8 == 11)) s.cr = u8;
     if (nvs_get_i8(h, "power", &i8) == ESP_OK && i8 >= -18 && i8 <= 13) s.power_dbm = i8;
     if (nvs_get_u16(h, "rdv", &u16) == ESP_OK && u16 >= 2402 && u16 <= 2480) s.rdv_mhz = u16;
+    if (nvs_get_i8(h, "rate", &i8) == ESP_OK && i8 >= -1 && i8 <= 3) s.rate = i8;
+    if (nvs_get_u8(h, "range", &u8) == ESP_OK && u8 <= 100) s.range_km = u8;
     nvs_close(h);
     return s;
 }
@@ -38,7 +40,8 @@ bool settings_save(const Settings& s) {
     bool ok = nvs_set_u8(h, "role", (uint8_t)s.role) == ESP_OK &&
               nvs_set_u8(h, "cr", s.cr) == ESP_OK &&
               nvs_set_i8(h, "power", s.power_dbm) == ESP_OK &&
-              nvs_set_u16(h, "rdv", s.rdv_mhz) == ESP_OK && nvs_commit(h) == ESP_OK;
+              nvs_set_u16(h, "rdv", s.rdv_mhz) == ESP_OK && nvs_set_i8(h, "rate", s.rate) == ESP_OK &&
+              nvs_set_u8(h, "range", s.range_km) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
     return ok;
 }

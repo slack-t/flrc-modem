@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 #include "host_task.h"
 #include "link.h"
+#include "phy_step.h"
 #include "rate.h"
 #include "session.h"
 #include "radio_test.h"
@@ -25,9 +26,11 @@ Settings s_set;            // live settings (applied on restart of the link)
 std::atomic<bool> s_restart{false};
 uint16_t s_session;
 std::atomic<bool> s_power_pending{false};
+std::atomic<bool> s_rate_pending{false};
+std::atomic<bool> s_channels_req{false};
 uint32_t s_mac_lo;
 SemaphoreHandle_t s_state_mutex;
-char s_state[640];
+char s_state[900];
 RateMeter s_good_tx, s_good_rx;   // written by the link task, read under s_state_mutex
 LinkStatus s_status;
 
@@ -82,8 +85,16 @@ void build_link() {
         s_radio.set_freq(s_set.rdv_mhz);
     }
     s_radio.start_rx();
-    s_link = new Link(s_radio, s_set.role, s_mac_lo, s_session, egress_sink, nullptr, 0, s_set.rdv_mhz);
-    s_link->set_fixed_step(0, timing_for(s_set.cr));   // today's fixed 1.3 Mbaud until the rate setting exists
+    const uint32_t prop_us = (uint32_t)s_set.range_km * 3336u / 1000u;   // light: 3.336 us/km
+    s_link = new Link(s_radio, s_set.role, s_mac_lo, s_session, egress_sink, nullptr, prop_us, s_set.rdv_mhz);
+    if (s_set.cr != 34) {
+        // Manual test mode: 1.3 Mbaud at that coding rate on both boards, no rate ladder.
+        MacTiming t = timing_for(s_set.cr);
+        t.prop_us = prop_us;
+        s_link->set_fixed_step(0, t, (uint16_t)(1300u * (s_set.cr / 10) / (s_set.cr % 10)));
+    } else {
+        s_link->set_rate_pin(s_set.rate);
+    }
     s_link->set_clock(clock_now, nullptr);
     s_link->set_delay([](void*, uint32_t us) { esp_rom_delay_us(us); }, nullptr);   // survey slots
     if (scan)
@@ -96,9 +107,10 @@ size_t stats_extra(char* out, size_t cap) {
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     int n = snprintf(out, cap,
                      "%s goodput_tx_kbps=%u goodput_rx_kbps=%u cfg_role=%s cr=%u power=%d rdv=%u "
-                     "session=%04x",
+                     "session=%04x cfg_rate=%d range_km=%u rssi_offset=%d",
                      s_state, (unsigned)s_good_tx.kbps(), (unsigned)s_good_rx.kbps(),
-                     role_name(s_set.role), s_set.cr, s_set.power_dbm, s_set.rdv_mhz, s_session);
+                     role_name(s_set.role), s_set.cr, s_set.power_dbm, s_set.rdv_mhz, s_session,
+                     s_set.rate, s_set.range_km, s_radio.rssi_offset());
     xSemaphoreGive(s_state_mutex);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
@@ -111,7 +123,8 @@ void publish_state() {
     C(tx_new) C(tx_retx) C(abandoned) C(link_rejected_len) C(rx_seg) C(rx_dup)
     C(rx_out_of_window) C(sdu_delivered) C(sdu_crc_fail) C(resync) C(peer_restart) C(sync_loss)
     C(bursts_tx) C(ctrl_rx) C(data_rx) C(pkt_unknown) C(peer_lost_pkts)
-    C(chan_switch) C(chan_fallback) C(chan_revert)
+    C(chan_switch) C(chan_fallback) C(chan_revert) C(chan_interference) C(chan_survey_better)
+    C(rate_down) C(rate_up) C(rate_up_failed) C(rate_revert) C(rate_fallback)
 #undef C
     char buf[sizeof s_state];
     s_link->format_state(buf, sizeof buf);
@@ -129,6 +142,28 @@ void publish_state() {
     xSemaphoreGive(s_state_mutex);
 }
 
+// `channels`: one LOG line per channel, then the RESP. Runs in the link task, which
+// owns the scores.
+void send_channels() {
+    const ChanScores& sc = s_link->scores();
+    const int step = s_link->step();
+    const int64_t now = esp_timer_get_time();
+    for (uint16_t f = ChanScores::kFirst; f <= ChanScores::kLast; f += ChanScores::kStep) {
+        float ma = 0, mp = 0, sa = 0, sp = 0;
+        const bool m = sc.end_noise(f, 0, step, ma, mp), sl = sc.end_noise(f, 1, step, sa, sp);
+        const int64_t last = sc.last_sample_us(f);
+        char a[4][8];
+        snprintf(a[0], 8, m ? "%.0f" : "-", ma);
+        snprintf(a[1], 8, sl ? "%.0f" : "-", sa);
+        snprintf(a[2], 8, m ? "%.0f" : "-", mp);
+        snprintf(a[3], 8, sl ? "%.0f" : "-", sp);
+        host_sendf(FrameType::LOG, "CHAN mhz=%u score=%.1f m_avg=%s s_avg=%s m_peak=%s s_peak=%s age_s=%ld%s",
+                   f, sc.score(f, step, now), a[0], a[1], a[2], a[3],
+                   last > 0 ? (long)((now - last) / 1000000) : -1L, f == s_link->current_freq() ? " current" : "");
+    }
+    host_sendf(FrameType::RESP, "OK channels=%d step=%d", ChanScores::kCount, step);
+}
+
 void link_task(void*) {
     s_radio.set_irq_task(xTaskGetCurrentTaskHandle());
     if (!s_radio.init()) host_sendf(FrameType::LOG, "ERR radio init");
@@ -138,6 +173,8 @@ void link_task(void*) {
         if (rtest_poll(s_radio)) s_restart = true;   // raw tests leave the radio in another state
         if (s_restart.exchange(false)) build_link();
         if (s_power_pending.exchange(false)) s_radio.set_power(s_set.power_dbm);
+        if (s_rate_pending.exchange(false)) s_link->set_rate_pin(s_set.rate);
+        if (s_channels_req.exchange(false)) send_channels();
         // Feed host SDUs while the send stream has room for them.
         if (!host_loop_mode()) {
             Sdu* s;
@@ -191,6 +228,35 @@ void cmd_rdv(int argc, char** argv, char* reply, size_t cap) {
     snprintf(reply, cap, "OK rdv=%d", f);
 }
 
+void cmd_rate(int argc, char** argv, char* reply, size_t cap) {
+    int r = -2;
+    if (argc == 2 && !strcmp(argv[1], "auto")) r = -1;
+    else if (argc == 2 && argv[1][0] >= '0' && argv[1][0] <= '3' && !argv[1][1]) r = argv[1][0] - '0';
+    if (r == -2) { snprintf(reply, cap, "ERR usage: rate auto|0..3"); return; }
+    s_set.rate = (int8_t)r;
+    s_rate_pending = true;                      // in place, through the switch handshake
+    char v[8];
+    snprintf(v, sizeof v, r < 0 ? "auto" : "%d", r);
+    LinkStatus ls;
+    link_get_status(ls);
+    if (s_set.cr != 34) snprintf(reply, cap, "OK rate=%s (applies in mode 34)", v);
+    else if (!ls.master) snprintf(reply, cap, "OK rate=%s (applies when this board is master)", v);
+    else snprintf(reply, cap, "OK rate=%s", v);
+}
+
+void cmd_range(int argc, char** argv, char* reply, size_t cap) {
+    int km = argc == 2 ? atoi(argv[1]) : -1;
+    if (argc != 2 || km < 0 || km > 100) { snprintf(reply, cap, "ERR usage: range 0..100"); return; }
+    s_set.range_km = (uint8_t)km;
+    s_restart = true;
+    snprintf(reply, cap, "OK range=%d prop_us=%u", km, (unsigned)(km * 3336 / 1000));
+}
+
+void cmd_channels(int, char**, char* reply, size_t) {
+    s_channels_req = true;                      // the link task replies (it owns the scores)
+    reply[0] = 0;
+}
+
 void cmd_save(int, char**, char* reply, size_t cap) {
     snprintf(reply, cap, settings_save(s_set) ? "OK saved" : "ERR nvs");
 }
@@ -224,6 +290,9 @@ void link_start(const Settings& s, uint16_t session) {
     host_register_cmd("mode", cmd_mode);
     host_register_cmd("power", cmd_power);
     host_register_cmd("rdv", cmd_rdv);
+    host_register_cmd("rate", cmd_rate);
+    host_register_cmd("range", cmd_range);
+    host_register_cmd("channels", cmd_channels);
     host_register_cmd("save", cmd_save);
     host_register_cmd("reboot", cmd_reboot);
     xTaskCreatePinnedToCore(link_task, "link", 8192, nullptr, 10, nullptr, 1);

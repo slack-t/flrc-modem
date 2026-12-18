@@ -42,7 +42,14 @@
     X(peer_lost_pkts)     \
     X(chan_switch)        \
     X(chan_fallback)      \
-    X(chan_revert)
+    X(chan_revert)        \
+    X(chan_interference)  \
+    X(chan_survey_better) \
+    X(rate_down)          \
+    X(rate_up)            \
+    X(rate_up_failed)     \
+    X(rate_revert)        \
+    X(rate_fallback)
 
 struct Stats {
 #define X(name) uint32_t name;
