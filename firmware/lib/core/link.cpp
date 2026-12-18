@@ -16,6 +16,7 @@ Link::Link(RadioPort& radio, Role role, uint32_t mac_lo, uint16_t session, SduSi
     : radio_(radio), mac_(role, mac_lo, session, timing_for_step(kSlowestStep, prop_us)), rx_(sink, ctx),
       scores_(rdv_mhz), policy_(scores_), prop_us_(prop_us), freq_(rdv_mhz) {
     radio_.set_step(kSlowestStep);
+    tx_.set_frame_us(mac_.timing().max_frame_us);
 }
 
 void Link::set_fixed_step(int step, const MacTiming& t, uint16_t kbps) {
@@ -25,6 +26,7 @@ void Link::set_fixed_step(int step, const MacTiming& t, uint16_t kbps) {
     policy_.set_pin(step);
     radio_.set_step(step);
     mac_.set_timing(t);
+    tx_.set_frame_us(t.max_frame_us);
 }
 
 MacTiming Link::timing_of(int step) const { return fixed_ ? fixed_t_ : timing_for_step(step, prop_us_); }
@@ -55,6 +57,7 @@ void Link::apply_step(int step, int64_t now_us, bool trial) {
     radio_.set_step(step);
     radio_.start_rx();
     mac_.set_timing(timing_of(step));
+    tx_.set_frame_us(mac_.timing().max_frame_us);
     policy_.on_rate_applied(step, trial, now_us);
     reset_quality();
 }

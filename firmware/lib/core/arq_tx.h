@@ -32,6 +32,9 @@ public:
     void set_peer_heard(bool heard, int64_t now_us);
     // A rate or channel switch is under way: hold the give-up limits like a silent peer.
     void set_switching(bool on, int64_t now_us);
+    // Frame length of the current step. The age limit keeps kMaxAgeUs per 20 ms frame
+    // (16 attempts fit at any step) and is never below kMaxAgeUs.
+    void set_frame_us(uint32_t frame_us);
     uint16_t discard_to() const { return (uint16_t)base_; }
     // Packets the sender wants to send in burst `frame`: new data, segments the
     // peer reported missing, and unacked segments whose retransmit timer has run out.
@@ -54,6 +57,7 @@ private:
         int64_t first_tx_us;
     };
     Seg& seg(uint32_t k) { return segs_[k % kSegments]; }
+    int64_t max_age_us_ = kMaxAgeUs;
     void put_byte(uint8_t b);
     void open_segment(uint32_t k);
     void ensure_open();

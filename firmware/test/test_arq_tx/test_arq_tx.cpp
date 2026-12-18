@@ -160,6 +160,26 @@ static void test_abandon_after_2s_age() {
     TEST_ASSERT_EQUAL(1, tx.discard_to());
 }
 
+static void test_age_limit_scales_with_frame_length() {
+    // Review 2026-12-18: at the slowest step (80 ms frames) a fixed 2 s age limit left
+    // only ~8 attempts instead of 16. The limit keeps the step-0 ratio: 2 s per 20 ms.
+    ArqTx tx;
+    tx.set_frame_us(80000);
+    fill_segments(tx, 1);
+    Sent s;
+    TEST_ASSERT_TRUE(next(tx, s, 0, 1));
+    TEST_ASSERT_TRUE(next(tx, s, 7000000, 4));    // 7 s old: still retried at 80 ms frames
+    TEST_ASSERT_EQUAL(0, tx.stats().abandoned);
+    TEST_ASSERT_FALSE(next(tx, s, 8000001, 7));   // past 8 s: abandoned
+    TEST_ASSERT_EQUAL(1, tx.stats().abandoned);
+    // Never below 2 s, whatever the frame.
+    ArqTx fast;
+    fast.set_frame_us(10000);
+    fill_segments(fast, 1);
+    TEST_ASSERT_TRUE(next(fast, s, 0, 1));
+    TEST_ASSERT_TRUE(next(fast, s, 1900000, 4));
+}
+
 static void test_window_full_blocks_new_data() {
     ArqTx tx;
     fill_segments(tx, ArqTx::kWindow + 10);
@@ -309,6 +329,7 @@ int main() {
     RUN_TEST(test_retx_after_3_frames_without_coverage);
     RUN_TEST(test_abandon_after_16_tx);
     RUN_TEST(test_abandon_after_2s_age);
+    RUN_TEST(test_age_limit_scales_with_frame_length);
     RUN_TEST(test_window_full_blocks_new_data);
     RUN_TEST(test_seq_wraparound_65535_to_0);
     RUN_TEST(test_queue_counts_segment_due_for_timer_retx);

@@ -70,7 +70,7 @@ bool ArqTx::next_packet(int64_t now_us, uint32_t frame, uint8_t* out) {
     while (!held() && base_ != next_new_) {
         Seg& b = seg(base_);
         bool due = b.needs_retx || frame - b.last_tx_frame >= kRetxFrames;
-        if (!((b.tx_count >= kMaxTx && due) || now_us - b.first_tx_us > kMaxAgeUs)) break;
+        if (!((b.tx_count >= kMaxTx && due) || now_us - b.first_tx_us > max_age_us_)) break;
         b.acked = true;
         stats_.abandoned++;
         advance_base();
@@ -193,4 +193,9 @@ uint32_t ArqTx::rebase(uint16_t first_seq) {
     }
     peer_stalled_ = false;
     return lost;
+}
+
+void ArqTx::set_frame_us(uint32_t frame_us) {
+    const int64_t scaled = kMaxAgeUs * (int64_t)frame_us / 20000;
+    max_age_us_ = scaled > kMaxAgeUs ? scaled : kMaxAgeUs;
 }
