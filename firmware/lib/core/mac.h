@@ -46,6 +46,9 @@ public:
     // master's next burst, the slave's next frame from the master, or at once while
     // the slave is not synced.
     void set_timing(const MacTiming& t);
+    // Master, right after on_tick returned a burst for a frame that switches the rate:
+    // the same frame planned again with the pending timing.
+    MacAction retime_burst(int64_t now_us);
 
 private:
     enum State { M_WAIT, M_TX, M_RX, S_LISTEN, S_WAIT_TURN, S_TX };

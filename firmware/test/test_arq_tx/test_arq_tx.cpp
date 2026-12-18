@@ -238,6 +238,24 @@ static void test_peer_stalled_freezes_abandon_and_new_data() {
     TEST_ASSERT_EQUAL(0, tx.stats().abandoned);
 }
 
+// A rate switch freezes the give-up limits like a stalled peer: nothing is
+// abandoned however long the switch takes, and the limits restart afterwards.
+static void test_switching_freezes_give_up_limits() {
+    ArqTx tx;
+    fill_segments(tx, 2);
+    Sent s;
+    TEST_ASSERT_TRUE(next(tx, s, 0, 1));
+    tx.set_switching(true, 10000);
+    uint32_t frame = 2;
+    for (int64_t t = 100000; t < 5000000; t += 100000, frame++) next(tx, s, t, frame);
+    TEST_ASSERT_EQUAL(0, tx.stats().abandoned);
+    tx.set_switching(false, 5000000);
+    for (int64_t t = 5000000; t <= 6000000; t += 100000, frame++) next(tx, s, t, frame);
+    TEST_ASSERT_EQUAL(0, tx.stats().abandoned);                      // 1 s after: still alive
+    for (int64_t t = 6100000; t <= 7500000; t += 100000, frame++) next(tx, s, t, frame);
+    TEST_ASSERT_TRUE(tx.stats().abandoned >= 1);                     // limits run again
+}
+
 static void test_stream_slot_reused_after_full() {
     ArqTx tx;
     fill_segments(tx, ArqTx::kSegments);                 // exactly full, write offset 0
@@ -298,6 +316,7 @@ int main() {
     RUN_TEST(test_length_field_never_straddles_segment);
     RUN_TEST(test_peer_stalled_freezes_abandon_and_new_data);
     RUN_TEST(test_stream_slot_reused_after_full);
+    RUN_TEST(test_switching_freezes_give_up_limits);
     RUN_TEST(test_queued_sdus_counts_until_acked);
     return UNITY_END();
 }

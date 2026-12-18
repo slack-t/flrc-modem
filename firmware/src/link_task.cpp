@@ -82,8 +82,8 @@ void build_link() {
         s_radio.set_freq(s_set.rdv_mhz);
     }
     s_radio.start_rx();
-    s_link = new Link(s_radio, s_set.role, s_mac_lo, s_session, egress_sink, nullptr,
-                      timing_for(s_set.cr), s_set.rdv_mhz);
+    s_link = new Link(s_radio, s_set.role, s_mac_lo, s_session, egress_sink, nullptr, 0, s_set.rdv_mhz);
+    s_link->set_fixed_step(0, timing_for(s_set.cr));   // today's fixed 1.3 Mbaud until the rate setting exists
     s_link->set_clock(clock_now, nullptr);
     if (scan)
         for (int i = 0; i < ChanScores::kCount; i++)

@@ -127,14 +127,19 @@ void ArqTx::on_ack(uint16_t ack_base, const uint8_t sack[16], uint32_t frame) {
     advance_base();
 }
 
-void ArqTx::set_peer_stalled(bool stalled, int64_t now_us) { hold(stalled, peer_heard_, now_us); }
+void ArqTx::set_peer_stalled(bool stalled, int64_t now_us) {
+    hold(stalled, peer_heard_, switching_, now_us);
+}
 
-void ArqTx::set_peer_heard(bool heard, int64_t now_us) { hold(peer_stalled_, heard, now_us); }
+void ArqTx::set_peer_heard(bool heard, int64_t now_us) { hold(peer_stalled_, heard, switching_, now_us); }
 
-void ArqTx::hold(bool stalled, bool heard, int64_t now_us) {
+void ArqTx::set_switching(bool on, int64_t now_us) { hold(peer_stalled_, peer_heard_, on, now_us); }
+
+void ArqTx::hold(bool stalled, bool heard, bool switching, int64_t now_us) {
     const bool was_held = held();
     peer_stalled_ = stalled;
     peer_heard_ = heard;
+    switching_ = switching;
     if (was_held && !held()) {
         // Released: the limits restart now, attempts made into the void do not count.
         for (uint32_t k = base_; k != next_new_; k++) {

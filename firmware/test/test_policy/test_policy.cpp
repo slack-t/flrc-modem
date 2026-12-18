@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <cstdio>
 #include "policy.h"
 
 void setUp() {}
@@ -172,12 +173,14 @@ static void test_first_link_skips_settle_recovery_does_not() {
     int64_t at;
     Decision d = run_until(p, in_both(dq(-70), 3), 0, 30 * kS, at);
     TEST_ASSERT_EQUAL(Act::RATE_UP, d.act);
+    TEST_ASSERT_EQUAL(0, d.step);                 // first climb: straight to the fastest step with margin
     TEST_ASSERT_TRUE(at <= 2 * kS);
     LinkPolicy q(c);
     q.on_rate_applied(3, false, 0);
     q.on_link_lost_to_slowest(0);
     d = run_until(q, in_both(dq(-70), 3), 0, 30 * kS, at);
     TEST_ASSERT_EQUAL(Act::RATE_UP, d.act);
+    TEST_ASSERT_EQUAL(2, d.step);                 // recovery: one step at a time
     TEST_ASSERT_TRUE(at >= 10 * kS);
 }
 
@@ -217,6 +220,27 @@ static void test_few_packets_do_not_trigger_loss_rules() {
     TEST_ASSERT_EQUAL(Act::NONE, p.evaluate(in_both(dq(-70, 128, 0, 4), 0), 2 * kS).act);   // 2 of 4 lost
 }
 
+// A step lost soon after climbing into it (a slow fade, not a failed trial) needs
+// ten minutes of margin history at that step before the next climb: no flapping.
+static void test_early_loss_needs_long_margin_history() {
+    ChanScores c(2460);
+    LinkPolicy p(c);
+    p.on_rate_applied(1, false, 0);
+    int64_t at, t;
+    TEST_ASSERT_EQUAL(Act::RATE_UP, run_until(p, in_both(dq(-80), 1), 0, 30 * kS, at).act);
+    p.on_rate_applied(0, true, at);
+    run_until(p, in_both(dq(-80), 0), at + kS / 2, at + 20 * kS, t);           // trial passes
+    Decision d = run_until(p, in_both(dq(-98), 0), at + 60 * kS, at + 70 * kS, t);   // fade
+    TEST_ASSERT_EQUAL(Act::RATE_DOWN, d.act);
+    p.on_rate_applied(1, false, t);
+    const int64_t lost = t;
+    d = run_until(p, in_both(dq(-80), 1), t + kS / 2, t + 900 * kS, at);
+    TEST_ASSERT_EQUAL(Act::RATE_UP, d.act);
+    printf("climb after %lld s\n", (long long)((at - lost) / kS));
+    TEST_ASSERT_TRUE(at - lost >= 600 * kS);
+    TEST_ASSERT_TRUE(at - lost <= 640 * kS);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_margin_uses_noise_floor_when_above_sensitivity);
@@ -232,5 +256,6 @@ int main() {
     RUN_TEST(test_pin_forces_step_and_blocks_climb);
     RUN_TEST(test_initial_move_from_rendezvous);
     RUN_TEST(test_few_packets_do_not_trigger_loss_rules);
+    RUN_TEST(test_early_loss_needs_long_margin_history);
     return UNITY_END();
 }

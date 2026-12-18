@@ -16,16 +16,30 @@ class Link {
 public:
     using Clock = int64_t (*)(void* ctx);
 
-    // The radio must already be on `rdv_mhz` (the rendezvous channel).
+    // The radio must already be on `rdv_mhz` (the rendezvous channel). The link starts
+    // at the slowest rate step; `prop_us` is the one-way propagation delay.
     Link(RadioPort& radio, Role role, uint32_t mac_lo, uint16_t session, SduSink sink, void* ctx,
-         MacTiming t = {}, uint16_t rdv_mhz = 2460);
+         uint32_t prop_us = 0, uint16_t rdv_mhz = 2460);
+    // Manual mode, configured the same on both boards: one fixed step with this timing,
+    // used for rendezvous too; no automatic rate changes.
+    void set_fixed_step(int step, const MacTiming& t);
+    // Pins a step (-1 = automatic). Acted on only while this board is master; the
+    // link still finds its peer at the slowest step and then switches to the pin.
+    void set_rate_pin(int step) { if (!fixed_) policy_.set_pin(step); }
+    int step() const { return radio_.step(); }
+    bool switch_pending() const { return sw_pending_; }
+    uint32_t rate_downs() const { return rate_down_; }
+    uint32_t rate_ups() const { return rate_up_; }
+    uint32_t rate_up_fails() const { return policy_.rate_up_fails(); }
+    uint32_t rate_reverts() const { return rate_revert_; }
+    uint32_t rate_fallbacks() const { return rate_fallback_; }
     // The clock is read after each (blocking) burst to timestamp its end.
     void set_clock(Clock c, void* ctx) { clock_ = c; clock_ctx_ = ctx; }
     bool submit_sdu(const uint8_t* d, uint16_t n) { return tx_.push_sdu(d, n); }
     size_t tx_free_bytes() const { return tx_.free_bytes(); }
     void on_radio_event(int64_t now_us);   // drains read_rx
     void on_tick(int64_t now_us);
-    int64_t next_deadline_us() const { return mac_.next_deadline_us(); }
+    int64_t next_deadline_us() const;   // the MAC's, or a rate fall-back / revert timer
     // Before the Link is destroyed: delivers complete received records the sink
     // takes and returns the SDUs that will be lost (the rest, plus everything queued).
     // Send-stream bytes the peer acknowledged / SDU bytes handed to the sink.
@@ -54,8 +68,13 @@ private:
     void close_peer_burst();
     void send_burst(const MacAction& a, int64_t now_us);
     void tune(uint16_t mhz, int64_t now_us);
-    void channel_plan(Control& c, int64_t now_us);
-    void channel_after_tx(uint16_t frame, int64_t now_us);
+    MacTiming timing_of(int step) const;
+    void apply_step(int step, int64_t now_us, bool trial);
+    void hold_arq(int64_t now_us);                  // until the peer is heard after a switch
+    uint8_t sw_arg() const;
+    bool master_switch_due(uint16_t frame, int64_t now_us);   // true: the burst must be re-timed
+    void switch_fields(Control& c);
+    void switch_after_tx(uint16_t frame, int64_t now_us);
     void slave_move(int64_t now_us);
     void channel_housekeeping(int64_t now_us);
     void evaluate(int64_t now_us);          // every kEvalUs: quality windows and the policy
@@ -89,11 +108,23 @@ private:
     int64_t next_eval_ = 0;
     bool want_chan_ = false;         // master: the policy asked for a channel move
     uint16_t want_chan_to_ = 0;
+    bool want_rate_ = false;         // master: the policy asked for a rate change
+    uint8_t want_rate_to_ = 0;
+    uint32_t prop_us_;
+    bool fixed_ = false;
+    MacTiming fixed_t_{};
+    bool from_rdv_ = true;           // the next link-up is a first link from rendezvous
+    bool arq_held_ = false;
+    bool can_revert_rate_ = false;   // slave: changed rate, master not heard at the new one yet
+    int prev_step_ = 0;
+    int64_t revert_deadline_ = 0;
+    uint32_t rate_up_ = 0, rate_down_ = 0, rate_revert_ = 0, rate_fallback_ = 0;
     uint16_t loss_pm_ = 0;
     uint16_t freq_;
     bool sw_pending_ = false;        // a switch is announced (master) or received (slave)
     bool sw_echoed_ = false;         // master: the slave confirmed the announcement
-    uint16_t sw_to_ = 0, sw_at_ = 0;
+    SwKind sw_kind_ = SwKind::NONE;
+    uint16_t sw_to_ = 0, sw_at_ = 0;  // channel: MHz; rate: step
     uint32_t sw_sync_losses_ = 0;    // slave: sync-loss count when the switch arrived
     bool awaiting_reply_ = false;    // master: our last burst has no reply yet
     uint32_t last_sent_ = 0;         // master: packets in our last burst
@@ -105,7 +136,6 @@ private:
     uint32_t sdu_drop_restart_ = 0;
     uint32_t peer_restart_ = 0, ctrl_rx_ = 0, data_rx_ = 0, pkt_unknown_ = 0, peer_lost_ = 0;
     // The peer counts as heard while its control packets keep arriving (one per frame,
-    // at least every idle cadence of 50 ms); ARQ give-up limits run only then.
-    static constexpr int64_t kPeerHeardUs = 150000;
+    // at least every idle cadence); ARQ give-up limits run only then (MacTiming::peer_heard_us).
     int64_t last_ctrl_us_ = INT64_MIN / 2;
 };

@@ -24,7 +24,32 @@ int LinkPolicy::hold_off_s(int step) const {
     return h > kHoldMaxS ? kHoldMaxS : (int)h;
 }
 
+void LinkPolicy::record_margins(const int8_t m[kStepCount], int64_t now) {
+    const int64_t slot = now / kBucketUs;
+    const int i = (int)(slot % kBuckets);
+    if (!hist_used_[i] || hist_slot_[i] != slot) {
+        hist_used_[i] = true;
+        hist_slot_[i] = slot;
+        for (int k = 0; k < kStepCount; k++) hist_[i][k] = 127;
+    }
+    for (int k = 0; k < kStepCount; k++)
+        if (m[k] < hist_[i][k]) hist_[i][k] = m[k];
+}
+
+int LinkPolicy::min_margin(int step, int64_t now) const {
+    const int64_t slot = now / kBucketUs;
+    int m = 127;
+    for (int i = 0; i < kBuckets; i++)
+        if (hist_used_[i] && slot - hist_slot_[i] < kBuckets && hist_[i][step] < m) m = hist_[i][step];
+    return m;
+}
+
+void LinkPolicy::stepped_down_from(int step, int64_t now) {
+    if (step >= 0 && step < kStepCount && now - climbed_at_[step] < kEarlyLossUs) unstable_[step] = true;
+}
+
 void LinkPolicy::on_rate_applied(int step, bool trial, int64_t now) {
+    if (trial && step >= 0 && step < kStepCount) climbed_at_[step] = now;
     step_ = step;
     trial_ = trial;
     if (trial) trial_end_ = now + kTrialUs;
@@ -35,6 +60,7 @@ void LinkPolicy::on_rate_applied(int step, bool trial, int64_t now) {
 void LinkPolicy::fail_trial(int64_t now) {
     if (!trial_) return;
     trial_ = false;
+    stepped_down_from(step_, now);
     fails_[step_]++;
     failed_at_[step_] = now;
     rate_up_failed_++;
@@ -85,6 +111,22 @@ Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
     if (margin < kDownMarginDb) clean = false;
     if (!clean) clean_since_ = now;
     last_margin_ = margin == 127 ? 0 : margin;
+    if (known(in.to_master) || known(in.to_slave)) {
+        int8_t m[kStepCount];
+        for (int k = 0; k < kStepCount; k++) {
+            int mk = 127;
+            for (const DirQuality* q : dirs)
+                if (known(*q)) {
+                    const int v = margin_at(*q, in.step, k);
+                    if (v < mk) mk = v;
+                }
+            m[k] = (int8_t)(mk < -128 ? -128 : (mk > 127 ? 127 : mk));
+        }
+        record_margins(m, now);
+    }
+    if (in.step >= 0 && in.step < kStepCount && unstable_[in.step] &&
+        now - climbed_at_[in.step] >= kEarlyLossUs)
+        unstable_[in.step] = false;          // held long enough after the climb
 
     // A pin overrides everything about the rate.
     if (pin_ >= 0 && in.step != pin_) {
@@ -133,6 +175,7 @@ Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
             d.step = (uint8_t)(in.step + 1);
             last_down_ = now;
             fast_climb_ = false;
+            stepped_down_from(in.step, now);
             rate_down_++;
             return d;
         }
@@ -144,16 +187,23 @@ Decision LinkPolicy::evaluate(const PolicyIn& in, int64_t now) {
         return d;
     }
     // Rule 3: room to go faster.
-    if (pin_ < 0 && in.step > 0 && !trial_) {
-        const int up = in.step - 1;
-        bool ok = true;
-        for (const DirQuality* q : dirs)
-            if (known(*q) && margin_at(*q, in.step, up) < kUpMarginDb) ok = false;
-        if (!known(in.to_master) && !known(in.to_slave)) ok = false;
-        if (!fast_climb_ && now - clean_since_ < kCleanUs) ok = false;
-        if (now - last_down_ < kNoUpAfterDownUs) ok = false;
-        if (fails_[up] && now - failed_at_[up] < (int64_t)hold_off_s(up) * 1000000) ok = false;
-        if (ok) {
+    if (pin_ < 0 && in.step > 0 && !trial_ && (known(in.to_master) || known(in.to_slave)) &&
+        (fast_climb_ || now - clean_since_ >= kCleanUs) && now - last_down_ >= kNoUpAfterDownUs) {
+        // One step at a time; the first climb after a link-up from rendezvous goes
+        // straight to the fastest step with margin (still a single trial).
+        int up = -1;
+        for (int cand = in.step - 1; cand >= 0; cand--) {
+            bool ok = true;
+            for (const DirQuality* q : dirs)
+                if (known(*q) && margin_at(*q, in.step, cand) < kUpMarginDb) ok = false;
+            if (fails_[cand] && now - failed_at_[cand] < (int64_t)hold_off_s(cand) * 1000000) ok = false;
+            if (unstable_[cand] && min_margin(cand, now) < kUpMarginDb) ok = false;
+            if (!ok) break;
+            up = cand;
+            if (!fast_climb_) break;
+        }
+        if (up >= 0) {
+            fast_climb_ = false;
             trial_from_ = in.step;
             d.act = Act::RATE_UP;
             d.step = (uint8_t)up;

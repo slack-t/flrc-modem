@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -53,20 +54,38 @@ struct Sim {
     SimAir air;
     Node na, nb;
     std::unique_ptr<Link> a, b;
-    MacTiming t;
-    Sim(double loss, double burst_start, uint32_t burst_len, MacTiming tm = MacTiming{})
+    int fixed;          // >= 0: both boards fixed at this step (no rate ladder); -1: automatic
+    uint32_t prop;
+    Sim(double loss, double burst_start, uint32_t burst_len, int fixed_step = 0, uint32_t prop_us = 0)
         : air(ChannelSim(1, loss, burst_start, burst_len, 0),
-              ChannelSim(2, loss, burst_start, burst_len, 0), tm), t(tm) {
+              ChannelSim(2, loss, burst_start, burst_len, 0), MacTiming{}),
+          fixed(fixed_step), prop(prop_us) {
         na.air = nb.air = &air;
-        a.reset(new Link(air.radio(0), Role::MASTER, 10, 0x1111, Node::sink, &na, t));
-        b.reset(new Link(air.radio(1), Role::SLAVE, 20, 0x2222, Node::sink, &nb, t));
-        a->set_clock(clock_fn, &air);
-        b->set_clock(clock_fn, &air);
+        a.reset(make(0, Role::MASTER, 10, 0x1111, &na));
+        b.reset(make(1, Role::SLAVE, 20, 0x2222, &nb));
+    }
+    Link* make(int side, Role role, uint32_t mac, uint16_t session, Node* n) {
+        Link* l = new Link(air.radio(side), role, mac, session, Node::sink, n, prop);
+        if (fixed >= 0) l->set_fixed_step(fixed, timing_for_step(fixed, prop));
+        l->set_clock(clock_fn, &air);
+        return l;
     }
     void restart_b(uint16_t session) {
         air.radio(1).flush();
-        b.reset(new Link(air.radio(1), Role::SLAVE, 20, session, Node::sink, &nb, t));
-        b->set_clock(clock_fn, &air);
+        b.reset(make(1, Role::SLAVE, 20, session, &nb));
+    }
+    void path_loss(double db) {
+        air.set_path_loss_db(0, db);
+        air.set_path_loss_db(1, db);
+    }
+    bool both_at(int step) const { return a->step() == step && b->step() == step; }
+    // Runs in 10 ms slices until both boards are at `step` or `until` passes.
+    bool run_until_step(int step, int64_t until, Source* sa) {
+        while (air.now() < until) {
+            if (both_at(step)) return true;
+            run(air.now() + 10000, sa, nullptr);
+        }
+        return both_at(step);
     }
     // Runs until virtual time `until`, feeding the sources each step.
     void run(int64_t until, Source* sa, Source* sb) {
@@ -446,7 +465,7 @@ std::pair<int, int> send_data(SimAir& air, int n, std::vector<RxPacket>* keep = 
 
 static void test_step_mismatch_never_links() {
     Sim s(0, 0, 0);
-    s.air.radio(1).set_step(3);                       // a at step 0, b at step 3
+    s.b->set_fixed_step(3, timing_for_step(3, 0));    // a at step 0, b at step 3
     s.run(3000000, nullptr, nullptr);
     TEST_ASSERT_FALSE(s.a->mac().link_up());
     TEST_ASSERT_FALSE(s.b->mac().link_up());
@@ -482,10 +501,10 @@ static void test_interferer_gives_crc_fail_at_true_rssi() {
 }
 
 static void test_prop_delay_28km_links() {
-    Sim ref(0, 0, 0, timing_for_step(0, 0));
+    Sim ref(0, 0, 0, 0, 0);
     Source s0(1, 500);
     ref.run(30000000, &s0, nullptr);
-    Sim s(0, 0, 0, timing_for_step(0, 93));
+    Sim s(0, 0, 0, 0, 93);
     s.air.set_prop_delay_us(93);
     Source s1(1, 500);
     s.run(30000000, &s1, nullptr);
@@ -498,12 +517,240 @@ static void test_prop_delay_28km_links() {
     TEST_ASSERT_TRUE(k >= 0.97 * k0);
 }
 
+
+// --- link-wide rate ladder (spec 5.9) ---
+static void test_strong_signal_climbs_to_step0_and_stays() {
+    Sim s(0, 0, 0, -1);
+    Source src(31, 500);
+    TEST_ASSERT_EQUAL(kSlowestStep, s.a->step());
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    printf("strong: at step 0 after %.2f s\n", s.air.now() / 1e6);
+    const uint32_t changes = s.a->rate_ups() + s.a->rate_downs();
+    s.run(s.air.now() + 600000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    TEST_ASSERT_EQUAL(changes, s.a->rate_ups() + s.a->rate_downs());
+    TEST_ASSERT_TRUE(s.both_at(0));
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_margin_drop_steps_down_no_loss() {
+    Sim s(0, 0, 0, -1);
+    Source src(32, 500);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 6000000, &src, nullptr);
+    s.path_loss(98);                                   // margin 2 dB at step 0
+    const int64_t t0 = s.air.now();
+    while (s.air.now() < t0 + 2000000 && !(s.a->step() >= 1 && s.b->step() >= 1))
+        s.run(s.air.now() + 10000, &src, nullptr);
+    printf("margin drop: step %d/%d after %.2f s\n", s.a->step(), s.b->step(), (s.air.now() - t0) / 1e6);
+    TEST_ASSERT_TRUE(s.a->step() >= 1 && s.b->step() >= 1);
+    s.run(s.air.now() + 5000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+}
+
+static void test_margin_return_climbs_with_at_most_one_failed_trial_per_step() {
+    Sim s(0, 0, 0, -1);
+    Source src(33, 500);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 6000000, &src, nullptr);
+    s.path_loss(98);
+    s.run(s.air.now() + 20000000, &src, nullptr);
+    TEST_ASSERT_TRUE(s.a->step() >= 1);
+    s.path_loss(70);
+    // A step lost soon after climbing into it waits for ten minutes of margin history.
+    TEST_ASSERT_TRUE(s.run_until_step(0, s.air.now() + 700000000, nullptr));
+    printf("margin return: back at step 0 at %.0f s, failed trials %u\n", s.air.now() / 1e6,
+           (unsigned)s.a->rate_up_fails());
+    TEST_ASSERT_TRUE(s.a->rate_up_fails() <= 1);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_interferer_moves_channel_not_rate() {
+    Sim s(0, 0, 0, -1);
+    Source src(34, 500);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, -100);   // all channels known, equal
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 6000000, &src, nullptr);
+    TEST_ASSERT_EQUAL_UINT16(2460, s.a->current_freq());
+    const uint32_t downs = s.a->rate_downs();
+    s.air.set_interferer(2460, 1, -70, 0.5);           // Wi-Fi-like, heard by the slave only
+    s.run(s.air.now() + 10000000, &src, nullptr);
+    printf("interferer: now on %u/%u, step %d, rate downs +%u\n", s.a->current_freq(),
+           s.air.radio(1).freq(), s.a->step(), (unsigned)(s.a->rate_downs() - downs));
+    TEST_ASSERT_NOT_EQUAL(2460, s.a->current_freq());
+    TEST_ASSERT_EQUAL_UINT16(s.air.radio(0).freq(), s.air.radio(1).freq());
+    TEST_ASSERT_EQUAL(downs, s.a->rate_downs());
+    TEST_ASSERT_TRUE(s.both_at(0));
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+}
+
+static void test_fade_on_clean_channel_steps_down_no_move() {
+    Sim s(0, 0, 0, -1);
+    Source src(35, 500);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, -100);
+    s.path_loss(90);                                   // margin 10 dB at step 0
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 6000000, &src, nullptr);
+    s.path_loss(98);                                   // +8 dB fade for 20 s
+    s.run(s.air.now() + 20000000, &src, nullptr);
+    s.path_loss(90);
+    s.run(s.air.now() + 5000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("fade: rate downs %u, channel switches %u\n", (unsigned)s.a->rate_downs(),
+           (unsigned)s.a->chan_switches());
+    TEST_ASSERT_TRUE(s.a->rate_downs() >= 1);
+    TEST_ASSERT_EQUAL(0, s.a->chan_switches());
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_missed_rate_announce_reverts_link_stays_up() {
+    Sim s(0, 0, 0, -1);
+    Source src(36, 500);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 6000000, &src, nullptr);
+    s.a->set_rate_pin(2);
+    const int64_t t0 = s.air.now();
+    // Stop right after the master's first announcing burst, before the slave answers it.
+    while (!s.a->switch_pending() && s.air.now() < t0 + 2000000) s.run(s.air.now() + 1, &src, nullptr);
+    TEST_ASSERT_TRUE(s.a->switch_pending());
+    s.air.channel(1).set_loss(1.0);                    // the slave's echoes never arrive
+    s.run(s.air.now() + 120000, &src, nullptr);
+    s.air.channel(1).set_loss(0.0);
+    s.run(s.air.now() + 5000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("missed announce: slave rate reverts %u, steps %d/%d, fallbacks %u/%u\n",
+           (unsigned)s.b->rate_reverts(), s.a->step(), s.b->step(), (unsigned)s.a->rate_fallbacks(),
+           (unsigned)s.b->rate_fallbacks());
+    TEST_ASSERT_TRUE(s.b->rate_reverts() >= 1);
+    TEST_ASSERT_TRUE(s.both_at(2));
+    TEST_ASSERT_EQUAL(0, s.a->rate_fallbacks() + s.b->rate_fallbacks());
+    TEST_ASSERT_EQUAL(0, s.a->chan_fallbacks() + s.b->chan_fallbacks());
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_lost_at_step0_both_slowest_within_1s() {
+    Sim s(0, 0, 0, -1);
+    Source src(37, 500);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 6000000, &src, nullptr);
+    const int64_t t0 = s.air.now();
+    s.air.channel(0).set_loss(1.0);
+    s.air.channel(1).set_loss(1.0);
+    s.run(t0 + 400000, &src, nullptr);
+    s.air.channel(0).set_loss(0.0);
+    s.air.channel(1).set_loss(0.0);
+    TEST_ASSERT_TRUE(s.run_until_step(kSlowestStep, t0 + 1000000, &src));
+    printf("blackout: both slowest after %.2f s\n", (s.air.now() - t0) / 1e6);
+    s.run(s.air.now() + 4000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_EQUAL(0, s.a->chan_fallbacks());
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_drifting_margin_under_6_changes_per_hour() {
+    Sim s(0, 0, 0, -1);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, nullptr));
+    const uint32_t c0 = s.a->rate_ups() + s.a->rate_downs();
+    const int64_t t0 = s.air.now();
+    // Signal 4 dB either side of the step-0 step-down boundary (margin 3 dB), 10 min period.
+    for (int sec = 0; sec < 3600; sec++) {
+        s.path_loss(97 - 4 * std::sin(2 * 3.14159265 * sec / 600.0));
+        s.run(t0 + (int64_t)(sec + 1) * 1000000, nullptr, nullptr);
+    }
+    const uint32_t changes = s.a->rate_ups() + s.a->rate_downs() - c0;
+    printf("drift 1 h: %u rate changes, failed trials %u\n", (unsigned)changes, (unsigned)s.a->rate_up_fails());
+    TEST_ASSERT_TRUE(changes < 6);
+    TEST_ASSERT_TRUE(s.a->mac().link_up());
+}
+
+static void test_rate_change_during_stall_no_loss() {
+    Sim s(0, 0, 0, -1);
+    Source src(38, 500);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 6000000, &src, nullptr);
+    s.nb.refuse_until = s.air.now() + 3000000;         // receiver host stalls 3 s
+    s.run(s.air.now() + 1000000, &src, nullptr);
+    s.a->set_rate_pin(2);                              // forced step change mid-stall
+    s.run(s.air.now() + 8000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("stall + rate change: steps %d/%d, abandoned %u\n", s.a->step(), s.b->step(), (unsigned)st.abandoned);
+    TEST_ASSERT_TRUE(s.both_at(2));
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, src.sent));
+}
+
+static void test_peer_restart_at_step2_relinks() {
+    Sim s(0, 0, 0, -1);
+    Source src(39, 500);
+    s.a->set_rate_pin(2);
+    TEST_ASSERT_TRUE(s.run_until_step(2, 5000000, &src));
+    s.run(s.air.now() + 3000000, &src, nullptr);
+    s.restart_b(0x3333);
+    const int64_t t0 = s.air.now();
+    while (s.air.now() < t0 + 5000000 && !(s.a->mac().link_up() && s.b->mac().link_up()))
+        s.run(s.air.now() + 10000, &src, nullptr);
+    printf("restart at step 2: link up after %.2f s\n", (s.air.now() - t0) / 1e6);
+    TEST_ASSERT_TRUE(s.b->mac().link_up());
+    TEST_ASSERT_TRUE(s.run_until_step(2, t0 + 8000000, &src));
+    s.run(s.air.now() + 3000000, &src, nullptr);
+    Stats st{};
+    s.a->fill_stats(st);
+    TEST_ASSERT_EQUAL(0, st.abandoned);
+    // No acknowledged loss: at most the record cut by the restart, and it is counted
+    // (re-sent duplicates of records the old peer had not acknowledged are allowed).
+    std::vector<bool> seen(src.sent.size(), false);
+    size_t hi = 0;
+    for (auto& g : s.nb.got)
+        for (size_t i = 0; i < src.sent.size(); i++)
+            if (src.sent[i] == g) { seen[i] = true; if (i + 1 > hi) hi = i + 1; break; }
+    size_t missing = 0;
+    for (size_t i = 0; i < hi; i++) if (!seen[i]) missing++;
+    TEST_ASSERT_TRUE(missing <= 1);
+    TEST_ASSERT_TRUE(missing <= st.sdu_drop_restart);  // every loss is counted (the count may also
+                                                       // include a record the old peer delivered)
+}
+
+static void test_slave_pin_is_ignored() {
+    Sim s(0, 0, 0, -1);
+    Source src(40, 500);
+    s.b->set_rate_pin(1);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 20000000, &src, nullptr);
+    TEST_ASSERT_TRUE(s.both_at(0));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_step_mismatch_never_links);
     RUN_TEST(test_margin_loss_curve);
     RUN_TEST(test_interferer_gives_crc_fail_at_true_rssi);
     RUN_TEST(test_prop_delay_28km_links);
+    RUN_TEST(test_strong_signal_climbs_to_step0_and_stays);
+    RUN_TEST(test_margin_drop_steps_down_no_loss);
+    RUN_TEST(test_margin_return_climbs_with_at_most_one_failed_trial_per_step);
+    RUN_TEST(test_interferer_moves_channel_not_rate);
+    RUN_TEST(test_fade_on_clean_channel_steps_down_no_move);
+    RUN_TEST(test_missed_rate_announce_reverts_link_stays_up);
+    RUN_TEST(test_lost_at_step0_both_slowest_within_1s);
+    RUN_TEST(test_drifting_margin_under_6_changes_per_hour);
+    RUN_TEST(test_rate_change_during_stall_no_loss);
+    RUN_TEST(test_peer_restart_at_step2_relinks);
+    RUN_TEST(test_slave_pin_is_ignored);
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
     RUN_TEST(test_bidirectional_both_progress);
     RUN_TEST(test_5pct_burst_loss_exact_delivery);

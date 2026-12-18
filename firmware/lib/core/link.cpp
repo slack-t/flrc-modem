@@ -5,13 +5,26 @@
 
 namespace {
 constexpr uint16_t kAnnounceFrames = 4;   // switch at least 3 frames after the announcement
+constexpr int64_t kRevertSlackUs = 5000;
 bool frame_reached(uint16_t frame, uint16_t at) { return (int16_t)(frame - at) >= 0; }
 }  // namespace
 
 Link::Link(RadioPort& radio, Role role, uint32_t mac_lo, uint16_t session, SduSink sink, void* ctx,
-           MacTiming t, uint16_t rdv_mhz)
-    : radio_(radio), mac_(role, mac_lo, session, t), rx_(sink, ctx), scores_(rdv_mhz), policy_(scores_),
-      freq_(rdv_mhz) {}
+           uint32_t prop_us, uint16_t rdv_mhz)
+    : radio_(radio), mac_(role, mac_lo, session, timing_for_step(kSlowestStep, prop_us)), rx_(sink, ctx),
+      scores_(rdv_mhz), policy_(scores_), prop_us_(prop_us), freq_(rdv_mhz) {
+    radio_.set_step(kSlowestStep);
+}
+
+void Link::set_fixed_step(int step, const MacTiming& t) {
+    fixed_ = true;
+    fixed_t_ = t;
+    policy_.set_pin(step);
+    radio_.set_step(step);
+    mac_.set_timing(t);
+}
+
+MacTiming Link::timing_of(int step) const { return fixed_ ? fixed_t_ : timing_for_step(step, prop_us_); }
 
 void Link::reset_quality() {
     rx_q_.reset();
@@ -19,6 +32,11 @@ void Link::reset_quality() {
     burst_crc_strong_ = burst_crc_weak_ = 0;
     burst_rssi_sum_ = 0;
     burst_rssi_n_ = 0;
+}
+
+void Link::hold_arq(int64_t now_us) {
+    arq_held_ = true;
+    tx_.set_switching(true, now_us);
 }
 
 void Link::tune(uint16_t mhz, int64_t now_us) {
@@ -30,60 +48,102 @@ void Link::tune(uint16_t mhz, int64_t now_us) {
     sw_pending_ = sw_echoed_ = false;
 }
 
-// Master: announce, repeat and execute a switch. Slave: echo what it was told.
-void Link::channel_plan(Control& c, int64_t now_us) {
+void Link::apply_step(int step, int64_t now_us, bool trial) {
+    radio_.set_step(step);
+    radio_.start_rx();
+    mac_.set_timing(timing_of(step));
+    policy_.on_rate_applied(step, trial, now_us);
+    reset_quality();
+}
+
+uint8_t Link::sw_arg() const {
+    return sw_kind_ == SwKind::CHANNEL ? (uint8_t)(sw_to_ - 2400) : (uint8_t)sw_to_;
+}
+
+// Master: execute an announced switch at its frame once the slave has echoed it.
+bool Link::master_switch_due(uint16_t frame, int64_t now_us) {
+    if (!sw_pending_ || !frame_reached(frame, sw_at_)) return false;
+    if (!sw_echoed_) {
+        sw_at_ = (uint16_t)(frame + kAnnounceFrames);   // not confirmed yet: postpone
+        return false;
+    }
+    hold_arq(now_us);
+    if (sw_kind_ == SwKind::CHANNEL) {
+        tune(sw_to_, now_us);                           // this burst goes out on the new channel
+        chan_switch_++;
+        return false;
+    }
+    const int from = radio_.step(), to = sw_to_;
+    sw_pending_ = sw_echoed_ = false;
+    apply_step(to, now_us, to < from && policy_.pin() < 0);
+    (to < from ? rate_up_ : rate_down_)++;
+    return true;                                        // this burst goes out at the new rate
+}
+
+// Master: announce and repeat a switch. Slave: echo what it was told.
+void Link::switch_fields(Control& c) {
     c.sw_kind = SwKind::NONE;
-    if (!c.is_master) {
-        if (sw_pending_) {
-            c.sw_kind = SwKind::CHANNEL;
-            c.sw_arg = (uint8_t)(sw_to_ - 2400);
-            c.sw_at = sw_at_;
+    if (c.is_master && !sw_pending_ && mac_.link_up() && (want_chan_ || want_rate_)) {
+        if (want_chan_) {
+            sw_kind_ = SwKind::CHANNEL;
+            sw_to_ = want_chan_to_;
+        } else {
+            sw_kind_ = SwKind::RATE;
+            sw_to_ = want_rate_to_;
         }
-        return;
-    }
-    if (sw_pending_ && frame_reached(c.frame, sw_at_)) {
-        if (sw_echoed_) {
-            tune(sw_to_, now_us);          // this burst goes out on the new channel
-            chan_switch_++;
-            return;
-        }
-        sw_at_ = (uint16_t)(c.frame + kAnnounceFrames);   // not confirmed yet: postpone
-    }
-    if (!sw_pending_ && mac_.link_up() && want_chan_) {
-        want_chan_ = false;
-        sw_to_ = want_chan_to_;
+        want_chan_ = want_rate_ = false;
         sw_pending_ = true;
         sw_echoed_ = false;
         sw_at_ = (uint16_t)(c.frame + kAnnounceFrames);
     }
     if (sw_pending_) {
-        c.sw_kind = SwKind::CHANNEL;
-        c.sw_arg = (uint8_t)(sw_to_ - 2400);
+        c.sw_kind = sw_kind_;
+        c.sw_arg = sw_arg();
         c.sw_at = sw_at_;
     }
 }
 
 // Slave: move, remembering where we came from in case the master stayed behind.
 void Link::slave_move(int64_t now_us) {
-    prev_freq_ = freq_;
-    tune(sw_to_, now_us);
-    chan_switch_++;
-    can_revert_ = true;
-    revert_sync_losses_ = mac_.sync_losses();
+    hold_arq(now_us);
+    if (sw_kind_ == SwKind::CHANNEL) {
+        prev_freq_ = freq_;
+        tune(sw_to_, now_us);
+        chan_switch_++;
+        can_revert_ = true;
+        revert_sync_losses_ = mac_.sync_losses();
+        return;
+    }
+    // Rate: the master's first frame at the new rate comes within one old idle cadence
+    // plus one new frame; without it, the master never got our echo and stayed.
+    prev_step_ = radio_.step();
+    const int to = sw_to_;
+    sw_pending_ = sw_echoed_ = false;
+    revert_deadline_ = now_us + timing_of(prev_step_).idle_cadence_us + timing_of(to).max_frame_us +
+                       kRevertSlackUs;
+    apply_step(to, now_us, false);
+    (to < prev_step_ ? rate_up_ : rate_down_)++;
+    can_revert_rate_ = true;
 }
 
 // Slave: move right after answering the last frame before the switch.
-void Link::channel_after_tx(uint16_t frame, int64_t now_us) {
+void Link::switch_after_tx(uint16_t frame, int64_t now_us) {
     if (mac_.role() != Role::SLAVE || !sw_pending_) return;
     if (frame_reached((uint16_t)(frame + 1), sw_at_)) slave_move(now_us);
 }
 
 void Link::channel_housekeeping(int64_t now_us) {
     const bool up = mac_.link_up();
-    if (was_up_ && !up) sw_pending_ = sw_echoed_ = awaiting_reply_ = want_chan_ = false;
-    if (!was_up_ && up) policy_.on_first_link(now_us);
+    if (was_up_ && !up) sw_pending_ = sw_echoed_ = awaiting_reply_ = want_chan_ = want_rate_ = false;
+    if (!was_up_ && up && from_rdv_) policy_.on_first_link(now_us);
+    if (up) from_rdv_ = false;
     was_up_ = up;
     if (mac_.role() == Role::SLAVE) {
+        if (can_revert_rate_ && now_us > revert_deadline_) {
+            can_revert_rate_ = false;
+            apply_step(prev_step_, now_us, false);
+            rate_revert_++;
+        }
         if (can_revert_ && mac_.sync_losses() != revert_sync_losses_) {
             // Moved, but the master never showed up here: it did not get our echo and
             // stayed. Go back before the ARQ gives up on anything.
@@ -96,9 +156,19 @@ void Link::channel_housekeeping(int64_t now_us) {
             chan_revert_++;
         } else if (sw_pending_ && mac_.sync_losses() != sw_sync_losses_) {
             slave_move(now_us);     // lost the master with a switch pending: it has moved
-            can_revert_ = false;    // nowhere better to go back to
+            can_revert_ = can_revert_rate_ = false;   // nowhere better to go back to
         }
     }
+    // Peer silent at a faster step: both ends drop to the slowest step on this channel.
+    const MacTiming& t = mac_.timing();
+    if (!fixed_ && radio_.step() != kSlowestStep &&
+        now_us - last_ctrl_us_ > (int64_t)t.slave_sync_timeout_us + (int64_t)t.idle_cadence_us) {
+        sw_pending_ = sw_echoed_ = want_rate_ = want_chan_ = can_revert_rate_ = false;
+        apply_step(kSlowestStep, now_us, false);
+        policy_.on_link_lost_to_slowest(now_us);
+        rate_fallback_++;
+    }
+    if (mac_.in_rendezvous()) from_rdv_ = true;
     if (mac_.in_rendezvous() && freq_ != scores_.rendezvous()) {
         // The channel we were on failed: it counts against that channel, and fresh
         // noise data may move the link off the rendezvous channel again.
@@ -108,9 +178,20 @@ void Link::channel_housekeeping(int64_t now_us) {
         radio_.set_freq(scores_.rendezvous());
         radio_.start_rx();
         freq_ = scores_.rendezvous();
-        sw_pending_ = sw_echoed_ = can_revert_ = want_chan_ = false;
+        sw_pending_ = sw_echoed_ = can_revert_ = want_chan_ = want_rate_ = false;
         chan_fallback_++;
     }
+}
+
+int64_t Link::next_deadline_us() const {
+    int64_t d = mac_.next_deadline_us();
+    if (!fixed_ && radio_.step() != kSlowestStep) {
+        const MacTiming& t = mac_.timing();
+        const int64_t fb = last_ctrl_us_ + (int64_t)t.slave_sync_timeout_us + (int64_t)t.idle_cadence_us + 1;
+        if (fb < d) d = fb;
+    }
+    if (can_revert_rate_ && revert_deadline_ + 1 < d) d = revert_deadline_ + 1;
+    return d;
 }
 
 void Link::close_peer_burst() {
@@ -156,19 +237,24 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
         peer_noise_ = c.noise_dbm;
         peer_busy_ = c.busy_q8;
         awaiting_reply_ = false;
-        if (sw_pending_ && c.sw_kind == SwKind::CHANNEL && c.sw_arg == (uint8_t)(sw_to_ - 2400) &&
-            c.sw_at == sw_at_)
+        if (sw_pending_ && c.sw_kind == sw_kind_ && c.sw_arg == sw_arg() && c.sw_at == sw_at_)
             sw_echoed_ = true;
     } else if (mac_.role() == Role::SLAVE && c.is_master) {
-        can_revert_ = false;                           // the master is here
-        if (c.sw_kind == SwKind::CHANNEL) {
+        can_revert_ = can_revert_rate_ = false;        // the master is here
+        const bool chan = c.sw_kind == SwKind::CHANNEL;
+        if (chan || (c.sw_kind == SwKind::RATE && c.sw_arg < kStepCount)) {
             if (!sw_pending_) sw_sync_losses_ = mac_.sync_losses();
             sw_pending_ = true;
-            sw_to_ = (uint16_t)(2400 + c.sw_arg);
+            sw_kind_ = c.sw_kind;
+            sw_to_ = chan ? (uint16_t)(2400 + c.sw_arg) : c.sw_arg;
             sw_at_ = c.sw_at;
         } else {
             sw_pending_ = false;
         }
+    }
+    if (arq_held_) {                                   // heard at the new rate/channel
+        arq_held_ = false;
+        tx_.set_switching(false, p.t_us);
     }
     tx_.on_ack(c.ack_base, c.sack, bursts_);
     tx_.set_peer_heard(true, p.t_us);
@@ -217,7 +303,9 @@ void Link::on_radio_event(int64_t now_us) {
     rx_.pump();
 }
 
-void Link::send_burst(const MacAction& a, int64_t now_us) {
+void Link::send_burst(const MacAction& planned, int64_t now_us) {
+    MacAction a = planned;
+    if (a.ctrl.is_master && master_switch_due(a.ctrl.frame, now_us)) a = mac_.retime_burst(now_us);
     static uint8_t pkts[1 + 32][kDataLen];
     const uint8_t* ptrs[1 + 32];
     uint8_t lens[1 + 32];
@@ -230,7 +318,7 @@ void Link::send_burst(const MacAction& a, int64_t now_us) {
     Control c = a.ctrl;
     if (c.is_master && mac_.link_up() && awaiting_reply_)
         peer_q_.on_burst(1, 0, 0, 0, 0);             // the slave's reply never came
-    channel_plan(c, now_us);
+    switch_fields(c);
     c.burst_us = (uint32_t)(n * mac_.timing().data_pkt_us);
     c.last = n == 0;
     rx_.fill_ack(c.ack_base, c.sack);
@@ -258,12 +346,13 @@ void Link::send_burst(const MacAction& a, int64_t now_us) {
     int64_t done = clock_ ? clock_(clock_ctx_)
                           : now_us + mac_.timing().ctrl_pkt_us + (int64_t)n * mac_.timing().data_pkt_us;
     mac_.on_burst_done(done);
-    if (!c.is_master) channel_after_tx(c.frame, done);
+    if (!c.is_master) switch_after_tx(c.frame, done);
 }
 
 void Link::on_tick(int64_t now_us) {
     rx_.pump();
-    tx_.set_peer_heard(mac_.link_up() && now_us - last_ctrl_us_ <= kPeerHeardUs, now_us);
+    tx_.set_peer_heard(mac_.link_up() && now_us - last_ctrl_us_ <= (int64_t)mac_.timing().peer_heard_us,
+                       now_us);
     mac_.set_my_queue(tx_.queue_pkts(bursts_ + 1));
     MacAction a = mac_.on_tick(now_us);
     channel_housekeeping(now_us);      // after the MAC has applied its timeouts
@@ -290,9 +379,13 @@ void Link::evaluate(int64_t now_us) {
     const uint8_t worst = rx_last_.loss_q8 > s.loss_q8 ? rx_last_.loss_q8 : s.loss_q8;
     loss_pm_ = (uint16_t)(worst * 1000u / 255u);
     const Decision d = policy_.evaluate(in, now_us);
-    if (d.act == Act::CHANNEL && !sw_pending_) {
+    if (sw_pending_) return;
+    if (d.act == Act::CHANNEL) {
         want_chan_ = true;
         want_chan_to_ = d.mhz;
+    } else if (d.act == Act::RATE_DOWN || d.act == Act::RATE_UP) {
+        want_rate_ = true;
+        want_rate_to_ = d.step;
     }
 }
 

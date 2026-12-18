@@ -51,6 +51,11 @@ void Mac::set_timing(const MacTiming& t) {
     if (state_ == S_LISTEN && !synced_) apply_pending_timing();
 }
 
+MacAction Mac::retime_burst(int64_t now_us) {
+    frame_--;                       // master_burst counts the frame again
+    return master_burst(now_us);
+}
+
 void Mac::apply_pending_timing() {
     if (!timing_pending_) return;
     t_ = pending_t_;

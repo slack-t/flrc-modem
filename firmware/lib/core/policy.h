@@ -33,6 +33,10 @@ public:
     static constexpr int64_t kCleanUs = 10000000, kNoUpAfterDownUs = 60000000,
                              kTrialUs = 5000000, kSettleUs = 1000000;
     static constexpr int kHoldBaseS = 60, kHoldMaxS = 900;
+    // A step lost within kEarlyLossUs of climbing into it is "unstable": the next climb
+    // into it needs the margin to have held over the whole last kEarlyLossUs.
+    static constexpr int64_t kEarlyLossUs = 600000000, kBucketUs = 30000000;
+    static constexpr int kBuckets = (int)(kEarlyLossUs / kBucketUs) + 1;   // covers >= kEarlyLossUs
 
     explicit LinkPolicy(ChanScores& scores) : scores_(scores) {}
     void set_pin(int step) { pin_ = step; }   // -1 = auto
@@ -59,6 +63,9 @@ public:
 
 private:
     void fail_trial(int64_t now);
+    void stepped_down_from(int step, int64_t now);
+    void record_margins(const int8_t m[kStepCount], int64_t now);
+    int min_margin(int step, int64_t now) const;   // over the last kEarlyLossUs
 
     ChanScores& scores_;
     int pin_ = -1;
@@ -74,5 +81,10 @@ private:
     int fails_[kStepCount] = {};
     int64_t failed_at_[kStepCount] = {};
     int last_margin_ = 0;
+    int64_t climbed_at_[kStepCount] = {INT64_MIN / 2, INT64_MIN / 2, INT64_MIN / 2, INT64_MIN / 2};
+    bool unstable_[kStepCount] = {};
+    int8_t hist_[kBuckets][kStepCount] = {};
+    int64_t hist_slot_[kBuckets] = {};
+    bool hist_used_[kBuckets] = {};
     uint32_t rate_down_ = 0, rate_up_ = 0, rate_up_failed_ = 0, chan_interference_ = 0;
 };
