@@ -470,8 +470,10 @@ void Link::evaluate(int64_t now_us) {
                         scores_.noise_raised(freq_, 1, in.step, s.noise_dbm, s.busy_q8);
     const uint8_t worst = rx_last_.loss_q8 > s.loss_q8 ? rx_last_.loss_q8 : s.loss_q8;
     loss_pm_ = (uint16_t)(worst * 1000u / 255u);
+    // The policy changes its state with each decision (trial, fast climb, interference
+    // count), so ask only when the decision can be acted on.
+    if (sw_pending_ || want_chan_ || want_rate_) return;
     const Decision d = policy_.evaluate(in, now_us);
-    if (sw_pending_) return;
     if (d.act == Act::CHANNEL) {
         want_chan_ = true;
         want_chan_to_ = d.mhz;

@@ -79,6 +79,10 @@ struct Sim {
         air.radio(1).flush();
         b.reset(make(1, Role::SLAVE, 20, session, &nb));
     }
+    void restart_a(uint16_t session, Role role = Role::MASTER) {
+        air.radio(0).flush();
+        a.reset(make(0, role, 10, session, &na));
+    }
     void path_loss(double db) {
         air.set_path_loss_db(0, db);
         air.set_path_loss_db(1, db);
@@ -557,6 +561,80 @@ static void test_prop_delay_28km_links() {
 
 
 // --- link-wide rate ladder (spec 5.9) ---
+static void test_fast_climb_survives_first_link_channel_move() {
+    // Bench 2026-12-18: after a rebuild the link moved off the rendezvous channel and
+    // then climbed one step per 10 s instead of jumping to step 0.
+    Sim s(0, 0, 0, -1);
+    Source src(32, 500);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, kQuietNoiseDbm);
+    s.a->seed_noise(2420, kQuietNoiseDbm - 10);
+    s.air.set_noise(2420, kQuietNoiseDbm - 10);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 5000000, &src));
+    printf("fast climb with channel move: step 0 after %.2f s on %u, rate ups %u\n", s.air.now() / 1e6,
+           s.a->current_freq(), (unsigned)s.a->rate_ups());
+    TEST_ASSERT_EQUAL_UINT16(2420, s.a->current_freq());
+    TEST_ASSERT_EQUAL(1, s.a->rate_ups());
+}
+
+static void test_decision_during_pending_switch_is_not_lost() {
+    // Bench 2026-12-18: the first-link channel move was still pending when the policy
+    // made its fast-climb decision; the Link dropped the decision but the policy had
+    // already used up the fast climb, so the link climbed one step per 10 s.
+    Sim s(0, 0, 0, -1);
+    Source src(35, 500);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, kQuietNoiseDbm);
+    s.a->seed_noise(2420, kQuietNoiseDbm - 10);
+    s.air.set_noise(2420, kQuietNoiseDbm - 10);
+    while (!s.a->switch_pending() && s.air.now() < 5000000) s.run(s.air.now() + 1000, &src, nullptr);
+    TEST_ASSERT_TRUE(s.a->switch_pending());
+    TEST_ASSERT_EQUAL(kSlowestStep, s.a->step());
+    s.air.drop_next_ctrl(1, 8);                        // the echo is late: the switch stays pending
+    const bool ok = s.run_until_step(0, s.air.now() + 5000000, &src);
+    printf("pending switch: step %d after %.2f s on %u, rate ups %u\n", s.a->step(), s.air.now() / 1e6,
+           s.a->current_freq(), (unsigned)s.a->rate_ups());
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL(1, s.a->rate_ups());
+}
+
+static void test_fast_climb_after_both_boards_rebuild_apart() {
+    // Bench 2026-12-18: `rtest` rebuilt the slave's link, then 2 s later the master's;
+    // the master then climbed one step per 10 s.
+    Sim s(0, 0, 0, -1);
+    Source src(33, 500);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.run(s.air.now() + 5000000, &src, nullptr);
+    s.restart_b(0x3333);
+    s.run(s.air.now() + 2000000, nullptr, nullptr);
+    s.restart_a(0x4444);
+    const int64_t t0 = s.air.now();
+    const bool ok = s.run_until_step(0, t0 + 6000000, nullptr);
+    printf("rebuild apart: step %d/%d after %.2f s, rate ups %u, link %d\n", s.a->step(), s.b->step(),
+           (s.air.now() - t0) / 1e6, (unsigned)s.a->rate_ups(), (int)s.a->mac().link_up());
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL(1, s.a->rate_ups());
+}
+
+static void test_fast_climb_after_rebuild_apart_auto_roles() {
+    // As on the bench: both boards `role auto`; the slave's link rebuilds first and acts
+    // as master alone, then the winning board's link rebuilds 2 s later.
+    Sim s(0, 0, 0, -1);
+    s.a.reset(s.make(0, Role::AUTO, 10, 0x1111, &s.na));
+    s.b.reset(s.make(1, Role::AUTO, 20, 0x2222, &s.nb));
+    Source src(34, 500);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 5000000, &src));
+    s.run(s.air.now() + 5000000, &src, nullptr);
+    s.air.radio(1).flush();
+    s.b.reset(s.make(1, Role::AUTO, 20, 0x3333, &s.nb));
+    s.run(s.air.now() + 2000000, nullptr, nullptr);
+    s.restart_a(0x4444, Role::AUTO);
+    const int64_t t0 = s.air.now();
+    const bool ok = s.run_until_step(0, t0 + 8000000, nullptr);
+    printf("rebuild apart (auto): step %d/%d after %.2f s, rate ups %u, roles %d/%d\n", s.a->step(), s.b->step(),
+           (s.air.now() - t0) / 1e6, (unsigned)s.a->rate_ups(), (int)s.a->mac().role(), (int)s.b->mac().role());
+    TEST_ASSERT_TRUE(ok);
+    TEST_ASSERT_EQUAL(1, s.a->rate_ups());
+}
+
 static void test_strong_signal_climbs_to_step0_and_stays() {
     Sim s(0, 0, 0, -1);
     Source src(31, 500);
@@ -864,6 +942,10 @@ int main() {
     RUN_TEST(test_margin_drop_steps_down_no_loss);
     RUN_TEST(test_margin_return_climbs_with_at_most_one_failed_trial_per_step);
     RUN_TEST(test_interferer_moves_channel_not_rate);
+    RUN_TEST(test_fast_climb_survives_first_link_channel_move);
+    RUN_TEST(test_fast_climb_after_both_boards_rebuild_apart);
+    RUN_TEST(test_decision_during_pending_switch_is_not_lost);
+    RUN_TEST(test_fast_climb_after_rebuild_apart_auto_roles);
     RUN_TEST(test_fade_on_clean_channel_steps_down_no_move);
     RUN_TEST(test_missed_rate_announce_reverts_link_stays_up);
     RUN_TEST(test_lost_at_step0_both_slowest_within_1s);
