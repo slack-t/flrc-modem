@@ -5,13 +5,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "link_task.h"
-#include "host_task.h"
-#include "font5x7.h"
+#include "scope_view.h"
 
 namespace {
 constexpr int kSda = 18, kScl = 17;
 constexpr uint8_t kAddr = 0x3C;
-constexpr int kW = 128, kPages = 8, kCols = 21;
+constexpr int kW = 128, kPages = 8;
 
 i2c_master_dev_handle_t s_dev;
 uint8_t s_fb[1 + kW * kPages];          // 0x40 data prefix + frame
@@ -23,16 +22,6 @@ bool send_cmds(const uint8_t* c, size_t n) {
     return i2c_master_transmit(s_dev, buf, n + 1, 50) == ESP_OK;
 }
 
-void text(int row, const char* s) {
-    uint8_t* p = s_fb + 1 + row * kW;
-    memset(p, 0, kW);
-    for (int i = 0; i < kCols && s[i]; i++) {
-        char ch = s[i];
-        if (ch < 0x20 || ch > 0x7E) ch = '?';
-        memcpy(p + i * 6, kFont5x7[ch - 0x20], 5);
-    }
-}
-
 bool flush() {
     static const uint8_t win[] = {0x21, 0x00, 0x7F, 0x22, 0x00, 0x07};
     if (!send_cmds(win, sizeof win)) return false;
@@ -40,31 +29,34 @@ bool flush() {
     return i2c_master_transmit(s_dev, s_fb, sizeof s_fb, 100) == ESP_OK;
 }
 
+// Display only: reads the link's status snapshot and draws. Never calls the link or radio.
 void oled_task(void*) {
-    uint32_t prev_in = g_stats.data_rx, prev_out = g_stats.tx_new + g_stats.tx_retx;
+    static LinkStatus st;
+    static ScopeModel m;
+    link_get_status(st);
+    uint64_t prev = st.delivered_bytes;
     TickType_t last = xTaskGetTickCount();
-    char line[kCols + 8];
     for (;;) {
         vTaskDelayUntil(&last, pdMS_TO_TICKS(500));
-        LinkStatus st;
         link_get_status(st);
-        uint32_t in = g_stats.data_rx, out = g_stats.tx_new + g_stats.tx_retx;
-        // Link payload rate: 123 bytes per data packet, over 0.5 s.
-        float kin = (in - prev_in) * 123 * 8 / 500.0f, kout = (out - prev_out) * 123 * 8 / 500.0f;
-        prev_in = in;
-        prev_out = out;
-        snprintf(line, sizeof line, "FLRC %-8s %s", FW_VERSION, st.up ? "UP" : "DOWN");
-        text(0, line);
-        snprintf(line, sizeof line, "role %s", st.master ? "master" : "slave");
-        text(2, line);
-        snprintf(line, sizeof line, "chan %u MHz", st.chan_mhz);
-        text(3, line);
-        snprintf(line, sizeof line, "in  %6.1f kbps", kin);
-        text(5, line);
-        snprintf(line, sizeof line, "out %6.1f kbps", kout);
-        text(6, line);
-        snprintf(line, sizeof line, "rssi %d  crc %lu", st.rssi, (unsigned long)g_stats.radio_crc);
-        text(7, line);
+        const uint64_t d = st.delivered_bytes >= prev ? st.delivered_bytes - prev : 0;
+        prev = st.delivered_bytes;
+        m.up = st.up;
+        m.master = st.master;
+        m.chan_mhz = st.chan_mhz;
+        m.rssi = st.rssi;
+        m.step = st.step;
+        m.margin_db = st.margin_db;
+        m.loss_pm = st.loss_pm;
+        m.rx_kbps = (uint16_t)(d * 8 / 500);        // bytes per 500 ms -> kbps
+        if (m.trace_len == kScopeTrace) {
+            memmove(m.trace, m.trace + 1, sizeof m.trace - sizeof m.trace[0]);
+            m.trace_len--;
+        }
+        m.trace[m.trace_len++] = m.rx_kbps;
+        m.blink_on = !m.blink_on;
+        memcpy(m.chan_noise, st.chan_noise, sizeof m.chan_noise);
+        scope_render(m, s_fb + 1);
         flush();
     }
 }
@@ -90,5 +82,6 @@ void oled_start() {
                                    0x20, 0x00, 0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1,
                                    0xDB, 0x40, 0xA4, 0xA6, 0xAF};
     if (!send_cmds(init, sizeof init)) return;
-    xTaskCreatePinnedToCore(oled_task, "oled", 3072, nullptr, 2, nullptr, 0);
+    // Priority 1 on core 0: below every host task; the link task owns core 1.
+    xTaskCreatePinnedToCore(oled_task, "oled", 3072, nullptr, 1, nullptr, 0);
 }

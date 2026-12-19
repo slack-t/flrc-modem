@@ -33,8 +33,9 @@ SemaphoreHandle_t s_state_mutex;
 char s_state[900];
 RateMeter s_good_tx, s_good_rx;   // written by the link task, read under s_state_mutex
 LinkStatus s_status;
-int8_t s_noise[ChanScores::kCount];   // display copy, refreshed once a second by the link task
-int s_noise_tick = 0;
+int8_t s_noise[ChanScores::kCount];   // display copy, refreshed in slices by the link task
+int s_noise_tick = 0;                 // next channel to refresh
+constexpr int kNoiseSlice = 1;
 uint32_t s_disp_copy_us_max = 0;      // worst cost of that refresh, in µs
 
 // Airtime per packet for each coding rate (CR 3/4 measured; others estimated from the spike).
@@ -141,14 +142,13 @@ void publish_state() {
     ls.margin_db = (int16_t)s_link->margin_db();
     ls.loss_pm = s_link->loss_pm();
     ls.delivered_bytes = s_link->delivered_bytes();
-    if (s_noise_tick-- <= 0) {          // once a second (publish_state runs every 100 ms)
-        s_noise_tick = 9;
+    {   // one channel per 100 ms snapshot: the display spectrum refreshes every 4 s
         const int64_t t0 = esp_timer_get_time();
         const ChanScores& sc = s_link->scores();
-        for (int i = 0; i < ChanScores::kCount; i++)
-            if (!sc.display_noise((uint16_t)(ChanScores::kFirst + i * ChanScores::kStep),
-                                  ls.step, s_noise[i]))
-                s_noise[i] = kNoiseNone;
+        for (int k = 0; k < kNoiseSlice; k++, s_noise_tick = (s_noise_tick + 1) % ChanScores::kCount)
+            if (!sc.display_noise((uint16_t)(ChanScores::kFirst + s_noise_tick * ChanScores::kStep),
+                                  ls.step, s_noise[s_noise_tick]))
+                s_noise[s_noise_tick] = kNoiseNone;
         const uint32_t dt = (uint32_t)(esp_timer_get_time() - t0);
         if (dt > s_disp_copy_us_max) s_disp_copy_us_max = dt;
     }
@@ -325,6 +325,7 @@ void link_start(const Settings& s, uint16_t session) {
     s_mac_lo = (uint32_t)mac[2] << 24 | (uint32_t)mac[3] << 16 | (uint32_t)mac[4] << 8 | mac[5];
     s_state_mutex = xSemaphoreCreateMutex();
     s_chan_done = xSemaphoreCreateBinary();
+    memset(s_noise, (uint8_t)kNoiseNone, sizeof s_noise);
     strcpy(s_state, "link=INIT");
     host_set_stats_extra(stats_extra);
     host_register_cmd("role", cmd_role);
