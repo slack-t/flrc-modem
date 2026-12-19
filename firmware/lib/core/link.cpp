@@ -486,7 +486,15 @@ void Link::evaluate(int64_t now_us) {
     next_eval_ = now_us + kEvalUs;
     rx_last_ = rx_q_.window();
     DirQuality s = peer_q_.window();
-    if (mac_.role() != Role::MASTER || !mac_.link_up()) return;
+    if (mac_.role() != Role::MASTER) {
+        // The slave runs no rate policy; for the screen and stats it reports what it
+        // receives itself. Nothing here changes how the link behaves.
+        const bool up = mac_.link_up() && rx_last_.rssi_dbm != 0;
+        slave_margin_ = up ? LinkPolicy::margin_db(rx_last_, radio_.step()) : 0;
+        loss_pm_ = up ? (uint16_t)(rx_last_.loss_q8 * 1000u / 255u) : 0;
+        return;
+    }
+    if (!mac_.link_up()) return;
     s.noise_dbm = peer_noise_;
     s.busy_q8 = peer_busy_;
     PolicyIn in;
@@ -570,7 +578,7 @@ size_t Link::format_state(char* out, size_t cap) const {
                      loss_pm_, air_tx, air_rx, acked_bytes(),
                      (unsigned long long)rx_.stats().bytes_delivered, radio_.step(),
                      (unsigned)(fixed_ && fixed_kbps_ ? fixed_kbps_ : phy_step(radio_.step()).coded_kbps),
-                     policy_.last_margin_db(), rx_last_.noise_dbm, peer_noise_,
+                     margin_db(), rx_last_.noise_dbm, peer_noise_,
                      (unsigned)(rx_last_.busy_q8 * 1000u / 255u), (unsigned)(peer_busy_ * 1000u / 255u),
                      (unsigned long)surveys_);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);

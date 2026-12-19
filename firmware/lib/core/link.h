@@ -48,7 +48,8 @@ public:
     uint32_t survey_conflicts() const { return survey_conflicts_; }   // surveys run with a switch pending
     bool survey_armed() const { return survey_armed_; }
     const ChanScores& scores() const { return scores_; }
-    int margin_db() const { return policy_.last_margin_db(); }
+    // Master: the rate policy's margin (worst direction). Slave: its own receive direction.
+    int margin_db() const { return mac_.role() == Role::MASTER ? policy_.last_margin_db() : slave_margin_; }
     uint16_t loss_pm() const { return loss_pm_; }
     bool submit_sdu(const uint8_t* d, uint16_t n) { return tx_.push_sdu(d, n); }
     size_t tx_free_bytes() const { return tx_.free_bytes(); }
@@ -161,6 +162,7 @@ private:
     int64_t v1_probe_next_ = kV1ProbeEveryUs, v1_probe_end_ = 0;
     uint32_t rate_up_ = 0, rate_down_ = 0, rate_revert_ = 0, rate_fallback_ = 0;
     uint16_t loss_pm_ = 0;
+    int slave_margin_ = 0;           // slave only, for the screen and stats
     uint16_t freq_;
     bool sw_pending_ = false;        // a switch is announced (master) or received (slave)
     bool sw_echoed_ = false;         // master: the slave confirmed the announcement

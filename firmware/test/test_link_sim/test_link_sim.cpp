@@ -181,6 +181,19 @@ static void test_bidirectional_both_progress() {
     TEST_ASSERT_TRUE(exact_prefix(s.na.got, sb.sent));
 }
 
+static void test_slave_reports_margin_and_loss() {
+    // The screen shows margin and loss on both boards; the slave used to leave both at 0
+    // because only the master runs the rate policy (bench 2026-12-19).
+    Sim s(0.05, 0, 0);
+    Source sa(41, 500), sb(42, 500);
+    s.run(5000000, &sa, &sb);
+    printf("margin master %d slave %d, loss_pm master %u slave %u\n", s.a->margin_db(),
+           s.b->margin_db(), (unsigned)s.a->loss_pm(), (unsigned)s.b->loss_pm());
+    TEST_ASSERT_TRUE(s.a->margin_db() > 0);
+    TEST_ASSERT_INT_WITHIN(3, s.a->margin_db(), s.b->margin_db());
+    TEST_ASSERT_TRUE(s.b->loss_pm() > 0);
+}
+
 static void test_damage_past_radio_crc_never_loses_sdus() {
     // Packets the radio CRC passed but that were damaged afterwards (bench 2026-12-19:
     // the next packet overwrote the RX buffer during a late read) are dropped like lost
@@ -1036,6 +1049,7 @@ int main() {
     RUN_TEST(test_survey_finds_quiet_channel_for_move);
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
     RUN_TEST(test_bidirectional_both_progress);
+    RUN_TEST(test_slave_reports_margin_and_loss);
     RUN_TEST(test_damage_past_radio_crc_never_loses_sdus);
     RUN_TEST(test_5pct_burst_loss_exact_delivery);
     RUN_TEST(test_peer_restart_recovers);
