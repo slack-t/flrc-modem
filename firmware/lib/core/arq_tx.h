@@ -6,7 +6,7 @@
 struct ArqTxStats { uint32_t tx_new, tx_retx, abandoned, sdu_rejected_len, seg_acked; };
 
 // Selective-repeat sender over a byte stream of SDU records
-// (len u16 LE | bytes | crc32 LE). Segment k is stream bytes [k*123, (k+1)*123).
+// (len u16 LE | bytes | crc32 LE). Segment k is stream bytes [k*kDataPayload, (k+1)*kDataPayload).
 // A record never starts with only one byte left in a segment (a 0 pad byte is
 // written instead), and len 0 means "padding to the end of this segment".
 class ArqTx {

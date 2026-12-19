@@ -19,9 +19,20 @@ pytestmark = pytest.mark.hil
 LONG = int(os.environ.get("FLRC_LONG_SECONDS", "600"))
 
 
+# Link counters (sdu_crc_fail, abandoned, peer_restart, ...) survive reset_stats, so
+# one event would fail every later run until a reboot (baseline 2026-12-19). Checks use
+# the growth since the start of the run instead.
+_base = {}
+
+
+def grew(where, key):
+    return int(stats(where)[key]) - int(_base[where][key])
+
+
 def tput(pi_args, local_args, seconds):
     for where in ("local", "pi"):
         run(where, ["cmd", "reset_stats"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _base[where] = stats(where)
     pi = subprocess.Popen(pi_cmd(["tput", "--seconds", str(seconds + 8), *pi_args]),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     time.sleep(3)
@@ -49,9 +60,8 @@ def test_goodput_one_way_long():
     assert int(rx["rx_bytes"]) * 8 / LONG / 1000 >= 500
     assert int(rx["rx_sdus"]) == int(tx["tx_sdus"])        # everything sent arrived
     for where in ("local", "pi"):
-        st = stats(where)
-        assert int(st["sdu_crc_fail"]) == 0
-        assert int(st["abandoned"]) == 0
+        assert grew(where, "sdu_crc_fail") == 0
+        assert grew(where, "abandoned") == 0
 
 
 def test_bidirectional():
@@ -82,9 +92,8 @@ def test_reset_peer_mid_transfer():
     assert int(rx["bad"]) == 0
     assert int(rx["rx_after_reboot"]) > 1000          # traffic resumed after the reset
     # Queued and in-flight data towards the restarted board is re-sent (dups allowed).
-    st = stats("local")
-    assert int(st["peer_restart"]) >= 1
-    assert int(st["sdu_crc_fail"]) == 0
+    assert grew("local", "peer_restart") >= 1
+    assert grew("local", "sdu_crc_fail") == 0
 
 
 def test_reconfigure_mid_transfer():
@@ -99,9 +108,8 @@ def test_reconfigure_mid_transfer():
     print("\nTX", tx, "\nRX", rx)
     assert int(rx["bad"]) == 0
     assert int(rx["rx_after_reboot"]) * 500 * 8 / 15 / 1000 >= 300   # flowing after the rebuild
-    st = stats("local")
-    assert int(st["peer_restart"]) >= 1
-    assert int(st["sdu_crc_fail"]) == 0
+    assert grew("local", "peer_restart") >= 1
+    assert grew("local", "sdu_crc_fail") == 0
 
 
 def test_radio_reset_mid_transfer_no_loss():
@@ -113,7 +121,7 @@ def test_radio_reset_mid_transfer_no_loss():
     print(f"pi radio_reset={st_pi['radio_reset']} laptop abandoned={st_lo['abandoned']}")
     assert int(st_pi["radio_reset"]) >= 1                     # the fault happened
     assert int(rx["gaps"]) == 0 and int(rx["bad"]) == 0
-    assert int(st_lo["abandoned"]) == 0
+    assert grew("local", "abandoned") == 0
 
 
 def test_two_masters_resolve():

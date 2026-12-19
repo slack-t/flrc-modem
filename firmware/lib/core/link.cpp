@@ -384,6 +384,10 @@ void Link::on_radio_event(int64_t now_us) {
             }
             continue;
         }
+        if (pkt_damaged(p.data, p.len)) {             // torn or damaged after the radio CRC: a lost packet
+            pkt_crc_fail_++;
+            continue;
+        }
         switch (pkt_type(p.data, p.len)) {
             case PktType::CONTROL: {
                 Control c;
@@ -423,7 +427,7 @@ void Link::send_burst(const MacAction& planned, int64_t now_us) {
     size_t n = 0;
     const uint16_t maxp = a.max_data_pkts < 32 ? a.max_data_pkts : 32;
     while (n < maxp && tx_.next_packet(now_us, burst, pkts[1 + n])) n++;
-    if (n) pkts[n][0] |= 0x20;                     // last-in-burst flag on the final data packet
+    if (n) set_pkt_last(pkts[n], kDataLen);        // last-in-burst flag on the final data packet
 
     Control c = a.ctrl;
     if (c.is_master && mac_.link_up() && awaiting_reply_)
@@ -530,6 +534,7 @@ void Link::fill_stats(Stats& s) const {
     s.ctrl_rx = ctrl_rx_;
     s.data_rx = data_rx_;
     s.pkt_unknown = pkt_unknown_;
+    s.pkt_crc_fail = pkt_crc_fail_;
     s.peer_lost_pkts = peer_lost_;
     s.chan_switch = chan_switch_;
     s.chan_fallback = chan_fallback_;

@@ -181,6 +181,31 @@ static void test_bidirectional_both_progress() {
     TEST_ASSERT_TRUE(exact_prefix(s.na.got, sb.sent));
 }
 
+static void test_damage_past_radio_crc_never_loses_sdus() {
+    // Packets the radio CRC passed but that were damaged afterwards (bench 2026-12-19:
+    // the next packet overwrote the RX buffer during a late read) are dropped like lost
+    // packets and re-sent: no SDU fails its CRC, none is missing, acks stay true.
+    Sim s(0, 0, 0);
+    s.air.channel(0).set_undetected(0.003);
+    s.air.channel(1).set_undetected(0.003);
+    Source sa(31, 500), sb(32, 500);
+    s.run(10000000, &sa, &sb);
+    Stats st_a{}, st_b{};
+    s.a->fill_stats(st_a);
+    s.b->fill_stats(st_b);
+    printf("damaged: a pkt_crc_fail %u, b pkt_crc_fail %u, delivered %zu / %zu\n",
+           (unsigned)st_a.pkt_crc_fail, (unsigned)st_b.pkt_crc_fail, s.nb.got.size(), s.na.got.size());
+    TEST_ASSERT_EQUAL(0, st_a.sdu_crc_fail);
+    TEST_ASSERT_EQUAL(0, st_b.sdu_crc_fail);
+    TEST_ASSERT_EQUAL(0, st_a.abandoned);
+    TEST_ASSERT_EQUAL(0, st_b.abandoned);
+    TEST_ASSERT_TRUE(kbps(s.nb.got_bytes, 10000000) >= 200);       // as test_bidirectional_both_progress
+    TEST_ASSERT_TRUE(kbps(s.na.got_bytes, 10000000) >= 200);
+    TEST_ASSERT_TRUE(exact_prefix(s.nb.got, sa.sent));
+    TEST_ASSERT_TRUE(exact_prefix(s.na.got, sb.sent));
+    TEST_ASSERT_TRUE(st_a.pkt_crc_fail + st_b.pkt_crc_fail > 0);   // the damage happened
+}
+
 static void test_5pct_burst_loss_exact_delivery() {
     Sim s(0, 0.005, 10);
     Source src(3, 0);
@@ -1011,6 +1036,7 @@ int main() {
     RUN_TEST(test_survey_finds_quiet_channel_for_move);
     RUN_TEST(test_one_way_goodput_at_least_500kbps);
     RUN_TEST(test_bidirectional_both_progress);
+    RUN_TEST(test_damage_past_radio_crc_never_loses_sdus);
     RUN_TEST(test_5pct_burst_loss_exact_delivery);
     RUN_TEST(test_peer_restart_recovers);
     RUN_TEST(test_local_rebuild_resumes_both_ways);

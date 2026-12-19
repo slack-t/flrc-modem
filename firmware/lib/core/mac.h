@@ -6,7 +6,7 @@ enum class Role { MASTER, SLAVE, AUTO };
 
 // Airtimes measured on the bench (hil/results/2026-12-16-radio.md), with margin.
 struct MacTiming {
-    uint32_t data_pkt_us = 1360, ctrl_pkt_us = 750, turnaround_us = 150, max_frame_us = 20000,
+    uint32_t data_pkt_us = 1360, ctrl_pkt_us = 770, turnaround_us = 150, max_frame_us = 20000,
              idle_cadence_us = 50000, slave_sync_timeout_us = 200000, link_down_us = 1000000,
              rendezvous_after_us = 3000000, reply_slack_us = 2000, beacon_jitter_us = 10000;
     uint32_t prop_us = 0;              // one-way propagation delay

@@ -127,10 +127,10 @@ static void test_sink_full_withholds_ack() {
     ArqTx tx; Sink sink; ArqRx rx(Sink::cb, &sink);
     sink.accept = false;
     std::vector<std::vector<uint8_t>> sdus;
-    for (int i = 0; i < 300; i++) sdus.push_back(sdu(117, (uint8_t)i));   // 1 segment each
+    for (int i = 0; i < 300; i++) sdus.push_back(sdu(kDataPayload - 6, (uint8_t)i));   // 1 segment each
     // Feed in chunks the sender's window allows, acking what the receiver reports.
     std::vector<Pkt> all;
-    for (auto& s : sdus) TEST_ASSERT_TRUE(tx.push_sdu(s.data(), 117) || true);
+    for (auto& s : sdus) TEST_ASSERT_TRUE(tx.push_sdu(s.data(), kDataPayload - 6) || true);
     uint8_t raw[kDataLen], sack[16];
     uint16_t ack = 0;
     for (uint32_t frame = 1; frame < 20; frame++) {
@@ -220,7 +220,7 @@ static void test_rebase_resends_unacked_sdus_to_fresh_receiver() {
     TEST_ASSERT_EQUAL(0, again.front().h.seq);
     for (auto& p : again) feed(rx, p);
     rx.pump();
-    // Which SDUs were fully inside the 5 acked segments? Their bytes end before 5*123.
+    // Which SDUs were fully inside the 5 acked segments? Their bytes end before 5 × kDataPayload.
     size_t off = 0, acked_whole = 0, cut = 0;
     for (auto& s : sdus) {
         size_t end = off + 2 + s.size() + 4;

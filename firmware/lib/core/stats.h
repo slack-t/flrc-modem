@@ -39,6 +39,7 @@
     X(ctrl_rx)            \
     X(data_rx)            \
     X(pkt_unknown)        \
+    X(pkt_crc_fail)       \
     X(peer_lost_pkts)     \
     X(chan_switch)        \
     X(chan_fallback)      \

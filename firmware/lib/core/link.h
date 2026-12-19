@@ -175,7 +175,7 @@ private:
     uint32_t revert_sync_losses_ = 0;
     uint32_t chan_switch_ = 0, chan_fallback_ = 0, chan_revert_ = 0;
     uint32_t sdu_drop_restart_ = 0;
-    uint32_t peer_restart_ = 0, ctrl_rx_ = 0, data_rx_ = 0, pkt_unknown_ = 0, peer_lost_ = 0;
+    uint32_t peer_restart_ = 0, ctrl_rx_ = 0, data_rx_ = 0, pkt_unknown_ = 0, pkt_crc_fail_ = 0, peer_lost_ = 0;
     // The peer counts as heard while its control packets keep arriving (one per frame,
     // at least every idle cadence); ARQ give-up limits run only then (MacTiming::peer_heard_us).
     int64_t last_ctrl_us_ = INT64_MIN / 2;

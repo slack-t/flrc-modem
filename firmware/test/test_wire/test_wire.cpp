@@ -103,7 +103,7 @@ static void test_control_rejects_wrong_len() {
     uint8_t out[kCtrlLen + 1] = {};
     encode_control(sample(), out);
     Control d{};
-    TEST_ASSERT_EQUAL(53, kCtrlLen);
+    TEST_ASSERT_EQUAL(55, kCtrlLen);
     TEST_ASSERT_FALSE(decode_control(out, kCtrlLen - 1, d));
     TEST_ASSERT_FALSE(decode_control(out, kCtrlLen + 1, d));
 }
@@ -159,9 +159,70 @@ static void test_control_flags_are_independent() {
     TEST_ASSERT_TRUE(d.rx_stalled);
 }
 
+// The radio's CRC is checked before the driver reads the buffer; a packet torn by the
+// next one arriving (or damaged on SPI) must still never decode.
+static void test_data_rejects_any_flipped_byte() {
+    uint8_t payload[kDataPayload], out[kDataLen];
+    for (size_t i = 0; i < kDataPayload; i++) payload[i] = (uint8_t)(i * 7 + 3);
+    encode_data(DataHdr{false, 0x1234, 5}, payload, out);
+    for (size_t i = 0; i < kDataLen; i++) {
+        uint8_t b[kDataLen];
+        memcpy(b, out, kDataLen);
+        b[i] ^= 0x10;
+        DataHdr g{};
+        const uint8_t* p;
+        if (pkt_type(b, kDataLen) != PktType::DATA) continue;   // type bits changed: not data at all
+        TEST_ASSERT_FALSE_MESSAGE(decode_data(b, kDataLen, g, &p), "flipped byte decoded");
+    }
+}
+
+static void test_control_rejects_any_flipped_byte() {
+    uint8_t out[kCtrlLen];
+    encode_control(sample(), out);
+    for (size_t i = 0; i < kCtrlLen; i++) {
+        uint8_t b[kCtrlLen];
+        memcpy(b, out, kCtrlLen);
+        b[i] ^= 0x01;
+        Control d{};
+        TEST_ASSERT_FALSE_MESSAGE(decode_control(b, kCtrlLen, d), "flipped byte decoded");
+    }
+}
+
+static void test_data_rejects_packet_torn_by_the_next() {
+    uint8_t pa[kDataPayload], pb[kDataPayload], a[kDataLen], b[kDataLen];
+    for (size_t i = 0; i < kDataPayload; i++) { pa[i] = (uint8_t)i; pb[i] = (uint8_t)(255 - i); }
+    encode_data(DataHdr{false, 100, 0}, pa, a);
+    encode_data(DataHdr{false, 101, 0}, pb, b);
+    for (size_t cut = 1; cut < kDataLen; cut++) {           // first `cut` bytes already overwritten
+        uint8_t t[kDataLen];
+        memcpy(t, b, cut);
+        memcpy(t + cut, a + cut, kDataLen - cut);
+        if (memcmp(t, a, kDataLen) == 0) continue;         // overwritten bytes were equal: not torn
+        DataHdr g{};
+        const uint8_t* p;
+        TEST_ASSERT_FALSE_MESSAGE(decode_data(t, kDataLen, g, &p), "torn packet decoded");
+    }
+}
+
+static void test_set_last_keeps_packet_valid() {
+    // Link marks the final data packet of a burst after encoding it.
+    uint8_t payload[kDataPayload] = {1, 2, 3}, out[kDataLen];
+    encode_data(DataHdr{false, 9, 0}, payload, out);
+    set_pkt_last(out, kDataLen);
+    DataHdr g{};
+    const uint8_t* p;
+    TEST_ASSERT_TRUE(decode_data(out, kDataLen, g, &p));
+    TEST_ASSERT_TRUE(g.last);
+    TEST_ASSERT_EQUAL(9, g.seq);
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_data_roundtrip);
+    RUN_TEST(test_set_last_keeps_packet_valid);
+    RUN_TEST(test_data_rejects_any_flipped_byte);
+    RUN_TEST(test_control_rejects_any_flipped_byte);
+    RUN_TEST(test_data_rejects_packet_torn_by_the_next);
     RUN_TEST(test_data_rejects_wrong_len);
     RUN_TEST(test_control_roundtrip_all_fields);
     RUN_TEST(test_control_rejects_wrong_len);

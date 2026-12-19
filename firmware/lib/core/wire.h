@@ -3,10 +3,15 @@
 #include <cstdint>
 
 // Radio packet formats. hdr byte: bits 7..6 type (00 CONTROL, 01 DATA), bit 5 = last in burst.
-constexpr size_t kDataPayload = 123;
-constexpr size_t kDataLen = 127;
-constexpr size_t kCtrlLen = 53;
-constexpr uint8_t kWireVersion = 2;   // control byte 1; other versions are not decoded
+// Every packet ends in a CRC-16 (LE) over all bytes before it. The radio's own CRC is
+// checked before the driver reads the RX buffer, and in continuous RX the next packet
+// can overwrite that buffer during a late read (bench 2026-12-19): this one is checked
+// after the read, so a torn or damaged packet is dropped like a lost one.
+constexpr size_t kPktCrcLen = 2;
+constexpr size_t kDataPayload = 121;
+constexpr size_t kDataLen = 127;      // hdr 4 + payload 121 + crc 2
+constexpr size_t kCtrlLen = 55;
+constexpr uint8_t kWireVersion = 3;   // control byte 1; other versions are not decoded
 constexpr uint8_t kSduOffNone = 0xFF;
 constexpr uint8_t kChanNone = 0xFF;
 
@@ -48,7 +53,12 @@ struct Control {
 
 void encode_data(const DataHdr& h, const uint8_t* payload123, uint8_t* out127);
 bool decode_data(const uint8_t* in, size_t n, DataHdr& h, const uint8_t** payload);
-void encode_control(const Control& c, uint8_t* out41);
+void encode_control(const Control& c, uint8_t* out55);
 bool decode_control(const uint8_t* in, size_t n, Control& c);
 PktType pkt_type(const uint8_t* in, size_t n);
+// A packet of this version's shape (type, length, control version byte) whose CRC-16
+// fails: damaged after the radio checked it. Other packets (old versions, unknown) are not.
+bool pkt_damaged(const uint8_t* in, size_t n);
 bool pkt_last(const uint8_t* in, size_t n);
+// Sets the last-in-burst flag of an encoded packet and updates its CRC-16.
+void set_pkt_last(uint8_t* pkt, size_t n);

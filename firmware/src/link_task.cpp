@@ -41,8 +41,8 @@ int64_t s_disp_slack_us_min = INT64_MAX;   // least time left to the next radio 
 // Airtime per packet for each coding rate (CR 3/4 measured; others estimated from the spike).
 MacTiming timing_for(uint8_t cr) {
     MacTiming t;
-    if (cr == 11) { t.data_pkt_us = 1080; t.ctrl_pkt_us = 560; }
-    else if (cr == 12) { t.data_pkt_us = 1880; t.ctrl_pkt_us = 900; }
+    if (cr == 11) { t.data_pkt_us = 1080; t.ctrl_pkt_us = 575; }   // +2 B packet CRC (estimated)
+    else if (cr == 12) { t.data_pkt_us = 1880; t.ctrl_pkt_us = 930; }   // +2 B packet CRC (estimated)
     return t;
 }
 

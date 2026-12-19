@@ -48,7 +48,7 @@ static void test_push_accepts_1_and_2048() {
     TEST_ASSERT_EQUAL(0, tx.stats().sdu_rejected_len);
 }
 
-static void test_segments_fill_123_bytes_no_padding_when_queued() {
+static void test_segments_fill_payload_no_padding_when_queued() {
     ArqTx tx;
     auto d = bytes(500, 7);
     size_t total = 0;
@@ -76,8 +76,8 @@ static void test_sdu_off_points_at_record_start() {
     TEST_ASSERT_TRUE(next(tx, b));
     TEST_ASSERT_TRUE(next(tx, c));
     TEST_ASSERT_EQUAL(0, a.h.sdu_off);
-    TEST_ASSERT_EQUAL(212 - 123, b.h.sdu_off);
-    TEST_ASSERT_EQUAL(kSduOffNone, c.h.sdu_off);   // seg 2 (246..) only holds the tail of record 3
+    TEST_ASSERT_EQUAL(212 - kDataPayload, b.h.sdu_off);
+    TEST_ASSERT_EQUAL(kSduOffNone, c.h.sdu_off);   // seg 2 (2 × payload ..) only holds the tail of record 3
     Sent none;
     TEST_ASSERT_FALSE(next(tx, none));
 }
@@ -97,8 +97,9 @@ static void test_small_sdus_share_one_packet() {
 }
 
 static void fill_segments(ArqTx& tx, int segs) {
-    auto d = bytes(117, 1);                     // 117 + 6 = exactly one segment per SDU
-    for (int i = 0; i < segs; i++) TEST_ASSERT_TRUE(tx.push_sdu(d.data(), 117));
+    const uint16_t n = kDataPayload - 6;        // record = n + 6 = exactly one segment per SDU
+    auto d = bytes(n, 1);
+    for (int i = 0; i < segs; i++) TEST_ASSERT_TRUE(tx.push_sdu(d.data(), n));
 }
 
 static void test_retx_on_sack_gap() {
@@ -228,13 +229,14 @@ static void test_stream_full_rejects_without_counting() {
 
 static void test_length_field_never_straddles_segment() {
     ArqTx tx;
-    auto d = bytes(116, 1);           // record of 122 bytes leaves exactly 1 byte in seg 0
-    tx.push_sdu(d.data(), 116);
+    const uint16_t n = kDataPayload - 7;   // record of payload − 1 bytes leaves exactly 1 byte in seg 0
+    auto d = bytes(n, 1);
+    tx.push_sdu(d.data(), n);
     tx.push_sdu(d.data(), 10);
     Sent a, b;
     TEST_ASSERT_TRUE(next(tx, a));
     TEST_ASSERT_TRUE(next(tx, b));
-    TEST_ASSERT_EQUAL(0, a.payload[122]);       // pad byte
+    TEST_ASSERT_EQUAL(0, a.payload[kDataPayload - 1]);   // pad byte
     TEST_ASSERT_EQUAL(0, b.h.sdu_off);          // second record starts the next segment
     TEST_ASSERT_EQUAL(10, b.payload[0] | b.payload[1] << 8);
 }
@@ -322,7 +324,7 @@ int main() {
     UNITY_BEGIN();
     RUN_TEST(test_push_rejects_0_and_2049);
     RUN_TEST(test_push_accepts_1_and_2048);
-    RUN_TEST(test_segments_fill_123_bytes_no_padding_when_queued);
+    RUN_TEST(test_segments_fill_payload_no_padding_when_queued);
     RUN_TEST(test_sdu_off_points_at_record_start);
     RUN_TEST(test_small_sdus_share_one_packet);
     RUN_TEST(test_retx_on_sack_gap);

@@ -38,11 +38,16 @@ def wait_step(step, timeout=30):
     return False
 
 
+# Link counters (abandoned, ...) survive reset_stats: compare growth since the run began.
+_base = {}
+
+
 def tput(seconds, pi_extra=(), local_extra=()):
     """One-way transfer laptop -> Pi with STAT lines every 5 s on both ends.
     Returns (tx summary, rx summary, pi STAT lines, laptop STAT lines)."""
     for where in ("local", "pi"):
         run(where, ["cmd", "reset_stats"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _base[where] = stats(where)
     pi = subprocess.Popen(pi_cmd(["tput", "--seconds", str(seconds + 8), "--rx", "--stats-every", "5",
                                   *pi_extra]),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -73,7 +78,7 @@ def at_cmd_args(where_cmds, who):
 def no_loss(tx, rx):
     assert int(rx["gaps"]) == 0 and int(rx["bad"]) == 0
     for where in ("local", "pi"):
-        assert int(stats(where)["abandoned"]) == 0
+        assert int(stats(where)["abandoned"]) - int(_base[where]["abandoned"]) == 0
 
 
 def test_full_margin_runs_step0_600kbps():

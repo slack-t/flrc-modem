@@ -1,5 +1,6 @@
 #include "wire.h"
 #include <cstring>
+#include "crc16.h"
 
 namespace {
 constexpr uint8_t kTypeCtrl = 0x00, kTypeData = 0x40, kLast = 0x20;
@@ -29,16 +30,42 @@ PktType pkt_type(const uint8_t* in, size_t n) {
 
 bool pkt_last(const uint8_t* in, size_t n) { return n > 0 && (in[0] & kLast); }
 
+namespace {
+void put_crc(uint8_t* pkt, size_t n) {
+    const uint16_t c = crc16(pkt, n - kPktCrcLen);
+    pkt[n - 2] = (uint8_t)c;
+    pkt[n - 1] = (uint8_t)(c >> 8);
+}
+bool crc_ok(const uint8_t* pkt, size_t n) {
+    return n > kPktCrcLen && crc16(pkt, n - kPktCrcLen) == (uint16_t)(pkt[n - 2] | pkt[n - 1] << 8);
+}
+bool current_shape(const uint8_t* in, size_t n) {
+    switch (pkt_type(in, n)) {
+        case PktType::DATA: return n == kDataLen;
+        case PktType::CONTROL: return n == kCtrlLen && in[1] == kWireVersion;
+        default: return false;
+    }
+}
+}  // namespace
+
+void set_pkt_last(uint8_t* pkt, size_t n) {
+    pkt[0] |= kLast;
+    put_crc(pkt, n);
+}
+
+bool pkt_damaged(const uint8_t* in, size_t n) { return current_shape(in, n) && !crc_ok(in, n); }
+
 void encode_data(const DataHdr& h, const uint8_t* payload, uint8_t* out) {
     W w{out};
     w.u8(kTypeData | (h.last ? kLast : 0));
     w.u16(h.seq);
     w.u8(h.sdu_off);
     memcpy(w.p, payload, kDataPayload);
+    put_crc(out, kDataLen);
 }
 
 bool decode_data(const uint8_t* in, size_t n, DataHdr& h, const uint8_t** payload) {
-    if (n != kDataLen || pkt_type(in, n) != PktType::DATA) return false;
+    if (n != kDataLen || pkt_type(in, n) != PktType::DATA || !crc_ok(in, n)) return false;
     R r{in};
     h.last = r.u8() & kLast;
     h.seq = r.u16();
@@ -83,10 +110,12 @@ void encode_control(const Control& c, uint8_t* out) {
     w.u8((uint8_t)c.survey_peak_dbm);
     w.u8((uint8_t)c.survey_avg_dbm);
     w.u32(c.mac_lo);
+    put_crc(out, kCtrlLen);
 }
 
 bool decode_control(const uint8_t* in, size_t n, Control& c) {
-    if (n != kCtrlLen || pkt_type(in, n) != PktType::CONTROL || in[1] != kWireVersion) return false;
+    if (n != kCtrlLen || pkt_type(in, n) != PktType::CONTROL || in[1] != kWireVersion || !crc_ok(in, n))
+        return false;
     R r{in};
     c.last = r.u8() & kLast;
     r.u8();
