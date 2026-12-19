@@ -56,12 +56,12 @@ void top_line(const Canvas& c, const ScopeModel& m) {
     if (m.up || m.blink_on) {
         snprintf(s, sizeof s, "%s CH%u", !m.up ? "RDV" : m.master ? "MASTER" : "SLAVE",
                  (unsigned)m.chan_mhz);
-        c.text(1, 1, s);
+        c.text(2, 1, s);
     }
+    // No space after RSSI: keeps a visible gap to the channel and to the corner bracket.
     if (!m.up) snprintf(s, sizeof s, "RSSI --");
-    else if (m.rssi <= -100) snprintf(s, sizeof s, "RSSI%d", m.rssi);
-    else snprintf(s, sizeof s, "RSSI %d", m.rssi);
-    c.text_right(126, 1, s);
+    else snprintf(s, sizeof s, "RSSI%d", m.rssi);
+    c.text_right(strlen(s) > 7 ? 126 : 124, 1, s);
 }
 
 void rate_row(const Canvas& c, const ScopeModel& m) {
@@ -100,7 +100,11 @@ void trace(const Canvas& c, const ScopeModel& m) {
         if (!v) continue;
         const int top = 52 - (int)((v * 15 + peak / 2) / peak);
         const int x = 2 * (i + kScopeTrace - len);
-        for (int y = top; y <= 51; y++) { c.set(x, y); c.set(x + 1, y); }
+        c.set(x, top);                                  // solid trace line
+        c.set(x + 1, top);
+        for (int y = top + 1; y <= 51; y++)             // dotted area below it
+            for (int dx = 0; dx < 2; dx++)
+                if ((x + dx + y) % 2 == 0) c.set(x + dx, y);
     }
     for (int x = 0; x < 2 * kScopeTrace; x += 2) c.set(x, 52);
     for (int y = 38; y <= 52; y += 2) c.set(83, y);

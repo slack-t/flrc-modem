@@ -58,15 +58,15 @@ static void test_corner_brackets() {
 
 static void test_top_line_master() {
     render(model());
-    TEST_ASSERT_TRUE(text_at(1, 1, "MASTER CH2460"));
-    TEST_ASSERT_TRUE(text_at(80, 1, "RSSI -69"));
+    TEST_ASSERT_TRUE(text_at(2, 1, "MASTER CH2460"));
+    TEST_ASSERT_TRUE(text_at(84, 1, "RSSI-69") && !any_lit(79, 83, 1, 7));
 }
 
 static void test_top_line_slave() {
     ScopeModel m = model();
     m.master = false;
     render(m);
-    TEST_ASSERT_TRUE(text_at(1, 1, "SLAVE CH2460"));
+    TEST_ASSERT_TRUE(text_at(2, 1, "SLAVE CH2460"));
 }
 
 static void test_rdv_blinks() {
@@ -74,20 +74,20 @@ static void test_rdv_blinks() {
     m.up = false;
     m.blink_on = true;
     render(m);
-    TEST_ASSERT_TRUE(text_at(1, 1, "RDV CH2460"));
-    TEST_ASSERT_TRUE(text_at(86, 1, "RSSI --"));
+    TEST_ASSERT_TRUE(text_at(2, 1, "RDV CH2460"));
+    TEST_ASSERT_TRUE(text_at(84, 1, "RSSI --"));
     m.blink_on = false;
     render(m);
-    TEST_ASSERT_FALSE(any_lit(1, 77, 1, 7));
-    TEST_ASSERT_TRUE(text_at(86, 1, "RSSI --"));
+    TEST_ASSERT_FALSE(any_lit(1, 78, 1, 7));
+    TEST_ASSERT_TRUE(text_at(84, 1, "RSSI --"));
 }
 
 static void test_rssi_minus_100_fits() {
     ScopeModel m = model();
     m.rssi = -100;
     render(m);
-    TEST_ASSERT_TRUE(text_at(80, 1, "RSSI-100"));
-    TEST_ASSERT_TRUE(text_at(1, 1, "MASTER CH2460"));
+    TEST_ASSERT_TRUE(text_at(80, 1, "RSSI-100") && !any_lit(79, 79, 1, 7));
+    TEST_ASSERT_TRUE(text_at(2, 1, "MASTER CH2460"));
 }
 
 static void test_ladder_step2() {
@@ -148,8 +148,11 @@ static void test_trace_scales_to_peak() {
     m.trace[20] = 250;
     render(m);
     TEST_ASSERT_TRUE(px(78, 37) && px(79, 37));
-    TEST_ASSERT_TRUE(px(40, 44));
+    TEST_ASSERT_TRUE(px(40, 44) && px(41, 44));
     TEST_ASSERT_FALSE(px(40, 43));
+    // Below the trace line the area is dotted, not solid.
+    TEST_ASSERT_TRUE(px(40, 46) != px(40, 47));
+    TEST_ASSERT_TRUE(px(40, 46) != px(41, 46));
 }
 
 static void test_trace_short_is_right_aligned() {
