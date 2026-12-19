@@ -118,12 +118,13 @@ def test_rssi_offset_steps_down_no_loss():
 
 
 def test_rssi_offset_removed_climbs_back():
-    # A step lost within 10 min of climbing waits for 10 min of clean margin history
-    # (anti-flap), so the climb back can take up to ~11 min.
+    # A step lost within 10 min of climbing waits until the fade has left the margin
+    # history (21 buckets of 30 s = 10.5 min, plus bucket alignment and 10 s clean), so
+    # the climb back can take up to ~11.5 min; bench 2026-12-19: 11.3 min.
     try:
         tx, rx, pi_stats, _ = tput(30, ("--at-cmd", f"5:rtest rssi_offset {fade_db()}",
                                         "--at-cmd", "25:rtest rssi_offset 0"))
         no_loss(tx, rx)
     finally:
         run("pi", ["cmd", "rtest rssi_offset 0"], stdout=subprocess.DEVNULL)
-    assert wait_step(0, 720), "no climb back to step 0 within 12 min"
+    assert wait_step(0, 900), "no climb back to step 0 within 15 min"
