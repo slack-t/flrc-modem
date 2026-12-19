@@ -134,3 +134,14 @@ int64_t ChanScores::last_sample_us(uint16_t mhz) const {
     int i = index(mhz);
     return i < 0 ? INT64_MIN : last_us_[i];
 }
+
+bool ChanScores::display_noise(uint16_t mhz, int step, int8_t& out) const {
+    float a[2], peak;
+    const bool m = end_noise(mhz, 0, step, a[0], peak);
+    const bool s = end_noise(mhz, 1, step, a[1], peak);
+    if (!m && !s) return false;
+    const float v = m && s ? (a[0] > a[1] ? a[0] : a[1]) : m ? a[0] : a[1];
+    const long r = lroundf(v);
+    out = (int8_t)(r < -127 ? -127 : r > 0 ? 0 : r);
+    return true;
+}

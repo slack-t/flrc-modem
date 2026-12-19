@@ -30,6 +30,9 @@ public:
     // For the `channels` listing: smoothed average and peak at `end`, converted to `step`.
     bool end_noise(uint16_t mhz, int end, int step, float& avg, float& peak) const;
     int64_t last_sample_us(uint16_t mhz) const;
+    // For the display: the worse (higher) known end's smoothed average at `step`, rounded
+    // and clamped to -127..0. False when neither end has samples.
+    bool display_noise(uint16_t mhz, int step, int8_t& out) const;
 
 private:
     struct Hist {

@@ -93,6 +93,29 @@ static void test_boot_seed_is_used_until_surveyed() {
     TEST_ASSERT_EQUAL_UINT16(2420, to);
 }
 
+static void test_display_noise_takes_worse_end() {
+    ChanScores c(2460);
+    c.on_survey(2420, 0, 0, -100, -100, 0);
+    c.on_survey(2420, 1, 0, -90, -90, 0);
+    int8_t v = 0;
+    TEST_ASSERT_TRUE(c.display_noise(2420, 0, v));
+    TEST_ASSERT_EQUAL_INT(-90, v);
+}
+
+static void test_display_noise_converts_step() {
+    ChanScores c(2460);
+    c.on_survey(2420, 0, 0, -100, -100, 0);
+    int8_t v = 0;
+    TEST_ASSERT_TRUE(c.display_noise(2420, 3, v));
+    TEST_ASSERT_EQUAL_INT(-109, v);
+}
+
+static void test_display_noise_unknown() {
+    ChanScores c(2460);
+    int8_t v = 0;
+    TEST_ASSERT_FALSE(c.display_noise(2430, 0, v));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_interference_penalty_decays_half_life_5min);
@@ -102,5 +125,8 @@ int main() {
     RUN_TEST(test_score_converts_between_steps);
     RUN_TEST(test_best_needs_3db_gain_and_prefers_distance);
     RUN_TEST(test_boot_seed_is_used_until_surveyed);
+    RUN_TEST(test_display_noise_takes_worse_end);
+    RUN_TEST(test_display_noise_converts_step);
+    RUN_TEST(test_display_noise_unknown);
     return UNITY_END();
 }

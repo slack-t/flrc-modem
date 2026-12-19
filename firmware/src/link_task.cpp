@@ -33,6 +33,9 @@ SemaphoreHandle_t s_state_mutex;
 char s_state[900];
 RateMeter s_good_tx, s_good_rx;   // written by the link task, read under s_state_mutex
 LinkStatus s_status;
+int8_t s_noise[ChanScores::kCount];   // display copy, refreshed once a second by the link task
+int s_noise_tick = 0;
+uint32_t s_disp_copy_us_max = 0;      // worst cost of that refresh, in µs
 
 // Airtime per packet for each coding rate (CR 3/4 measured; others estimated from the spike).
 MacTiming timing_for(uint8_t cr) {
@@ -107,10 +110,11 @@ size_t stats_extra(char* out, size_t cap) {
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     int n = snprintf(out, cap,
                      "%s goodput_tx_kbps=%u goodput_rx_kbps=%u cfg_role=%s cr=%u power=%d rdv=%u "
-                     "session=%04x cfg_rate=%d range_km=%u rssi_offset=%d",
+                     "session=%04x cfg_rate=%d range_km=%u rssi_offset=%d disp_copy_us=%u",
                      s_state, (unsigned)s_good_tx.kbps(), (unsigned)s_good_rx.kbps(),
                      role_name(s_set.role), s_set.cr, s_set.power_dbm, s_set.rdv_mhz, s_session,
-                     s_set.rate, s_set.range_km, s_radio.rssi_offset());
+                     s_set.rate, s_set.range_km, s_radio.rssi_offset(),
+                     (unsigned)s_disp_copy_us_max);
     xSemaphoreGive(s_state_mutex);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
 }
@@ -133,6 +137,22 @@ void publish_state() {
     ls.master = s_link->mac().role() == Role::MASTER;
     ls.chan_mhz = s_link->current_freq();
     ls.rssi = s_link->peer_rssi();
+    ls.step = (int8_t)s_link->step();
+    ls.margin_db = (int16_t)s_link->margin_db();
+    ls.loss_pm = s_link->loss_pm();
+    ls.delivered_bytes = s_link->delivered_bytes();
+    if (s_noise_tick-- <= 0) {          // once a second (publish_state runs every 100 ms)
+        s_noise_tick = 9;
+        const int64_t t0 = esp_timer_get_time();
+        const ChanScores& sc = s_link->scores();
+        for (int i = 0; i < ChanScores::kCount; i++)
+            if (!sc.display_noise((uint16_t)(ChanScores::kFirst + i * ChanScores::kStep),
+                                  ls.step, s_noise[i]))
+                s_noise[i] = kNoiseNone;
+        const uint32_t dt = (uint32_t)(esp_timer_get_time() - t0);
+        if (dt > s_disp_copy_us_max) s_disp_copy_us_max = dt;
+    }
+    memcpy(ls.chan_noise, s_noise, sizeof s_noise);
     const int64_t now = esp_timer_get_time();
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_good_tx.sample(s_link->acked_bytes(), now);

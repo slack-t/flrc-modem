@@ -48,6 +48,8 @@ public:
     uint32_t survey_conflicts() const { return survey_conflicts_; }   // surveys run with a switch pending
     bool survey_armed() const { return survey_armed_; }
     const ChanScores& scores() const { return scores_; }
+    int margin_db() const { return policy_.last_margin_db(); }
+    uint16_t loss_pm() const { return loss_pm_; }
     bool submit_sdu(const uint8_t* d, uint16_t n) { return tx_.push_sdu(d, n); }
     size_t tx_free_bytes() const { return tx_.free_bytes(); }
     void on_radio_event(int64_t now_us);   // drains read_rx
