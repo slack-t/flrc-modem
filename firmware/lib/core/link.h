@@ -43,6 +43,11 @@ public:
     // The clock is read after each (blocking) burst to timestamp its end.
     void set_clock(Clock c, void* ctx) { clock_ = c; clock_ctx_ = ctx; }
     void set_delay(Delay d, void* ctx) { delay_ = d; delay_ctx_ = ctx; }
+    // Channels this board may use (bit i = 2402 + 2i MHz). The master only picks these;
+    // the slave refuses a switch elsewhere. Call right after construction.
+    void set_allowed(uint64_t mask) { scores_.set_allowed(mask); }
+    // Master: an unechoed switch is given up after this many postponements.
+    static constexpr int kSwGiveUp = 8;
     void set_survey_enabled(bool on) { survey_on_ = on; }   // test hook
     uint32_t survey_count() const { return surveys_; }
     uint32_t survey_conflicts() const { return survey_conflicts_; }   // surveys run with a switch pending
@@ -176,6 +181,8 @@ private:
     uint16_t prev_freq_ = 0;
     uint32_t revert_sync_losses_ = 0;
     uint32_t chan_switch_ = 0, chan_fallback_ = 0, chan_revert_ = 0;
+    uint32_t sw_refused_ = 0;
+    int sw_postponed_ = 0;           // master: postponements of the pending switch
     uint32_t sdu_drop_restart_ = 0;
     uint32_t peer_restart_ = 0, ctrl_rx_ = 0, data_rx_ = 0, pkt_unknown_ = 0, pkt_crc_fail_ = 0, peer_lost_ = 0;
     // The peer counts as heard while its control packets keep arriving (one per frame,

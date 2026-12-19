@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "chanlist.h"
 #include "phy_step.h"
 
 // Per-channel noise history at both ends of the link, plus an interference penalty
@@ -25,6 +26,9 @@ public:
     // 1 and `out_mhz` when a channel beats `exclude_mhz` by at least 3 dB; equal
     // scores prefer distance from it (Wi-Fi is 20 MHz wide). 0 otherwise.
     int best(int step, int64_t now, uint16_t exclude_mhz, uint16_t& out_mhz) const;
+    // Channels `best` may pick (bit i = 2402 + 2i MHz); default all.
+    void set_allowed(uint64_t mask) { allowed_ = mask; }
+    bool allowed(uint16_t mhz) const { return chanlist_has(allowed_, mhz); }
     uint16_t rendezvous() const { return rdv_; }
     static int index(uint16_t mhz);
     // For the `channels` listing: smoothed average and peak at `end`, converted to `step`.
@@ -43,6 +47,7 @@ private:
     bool end_known(int i, int end) const;
 
     uint16_t rdv_;
+    uint64_t allowed_ = kChanAll;
     Hist h_[kCount][2][kStepCount];
     float penalty_[kCount];
     int64_t penalty_at_[kCount];

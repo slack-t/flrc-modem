@@ -70,6 +70,14 @@ uint8_t Link::sw_arg() const {
 bool Link::master_switch_due(uint16_t frame, int64_t now_us) {
     if (!sw_pending_ || !frame_reached(frame, sw_at_)) return false;
     if (!sw_echoed_) {
+        if (++sw_postponed_ >= kSwGiveUp) {
+            // The slave keeps not confirming: it refuses (outside its channel list) or
+            // does not hear us. Stay here; the policy decides again.
+            sw_pending_ = false;
+            sw_refused_++;
+            if (sw_kind_ == SwKind::CHANNEL) scores_.on_interference(sw_to_, now_us);
+            return false;
+        }
         sw_at_ = (uint16_t)(frame + kAnnounceFrames);   // not confirmed yet: postpone
         return false;
     }
@@ -102,6 +110,7 @@ void Link::switch_fields(Control& c) {
         want_chan_ = want_rate_ = false;
         sw_pending_ = true;
         sw_echoed_ = false;
+        sw_postponed_ = 0;
         sw_at_ = (uint16_t)(c.frame + kAnnounceFrames);
     }
     if (sw_pending_) {
@@ -345,7 +354,8 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
             sw_echoed_ = true;
     } else if (mac_.role() == Role::SLAVE && c.is_master) {
         can_revert_ = can_revert_rate_ = false;        // the master is here
-        const bool chan = c.sw_kind == SwKind::CHANNEL;
+        // A channel outside our list counts as no switch: not echoed, so the master stays.
+        const bool chan = c.sw_kind == SwKind::CHANNEL && scores_.allowed((uint16_t)(2400 + c.sw_arg));
         if (chan || (c.sw_kind == SwKind::RATE && c.sw_arg < kStepCount)) {
             if (!sw_pending_) sw_sync_losses_ = mac_.sync_losses();
             sw_pending_ = true;
@@ -547,6 +557,7 @@ void Link::fill_stats(Stats& s) const {
     s.chan_switch = chan_switch_;
     s.chan_fallback = chan_fallback_;
     s.chan_revert = chan_revert_;
+    s.sw_refused = sw_refused_;
     s.chan_interference = policy_.chan_interference();
     s.chan_survey_better = chan_survey_better_;
     s.rate_down = rate_down_;

@@ -1,5 +1,8 @@
 #include <unity.h>
+#include "chanlist.h"
 #include "chanscore.h"
+
+static uint64_t chan_bit_mask(uint16_t mhz) { return 1ULL << chan_bit(mhz); }
 
 void setUp() {}
 void tearDown() {}
@@ -116,8 +119,37 @@ static void test_display_noise_unknown() {
     TEST_ASSERT_FALSE(c.display_noise(2430, 0, v));
 }
 
+static void test_best_skips_disallowed() {
+    ChanScores c(2460);
+    survey_all(c, 0, 0, -60, 0);
+    survey_all(c, 1, 0, -60, 0);
+    c.on_survey(2440, 0, 0, -100, -100, 0);          // quiet, but not allowed
+    c.on_survey(2440, 1, 0, -100, -100, 0);
+    c.set_allowed(chan_bit_mask(2460) | chan_bit_mask(2470));
+    TEST_ASSERT_FALSE(c.allowed(2440));
+    TEST_ASSERT_TRUE(c.allowed(2470));
+    uint16_t to = 0;
+    TEST_ASSERT_EQUAL_INT(0, c.best(0, 0, 2460, to));   // 2470 is no better than 2460
+    c.on_survey(2470, 0, 0, -100, -100, 0);
+    c.on_survey(2470, 1, 0, -100, -100, 0);
+    TEST_ASSERT_EQUAL_INT(1, c.best(0, 0, 2460, to));
+    TEST_ASSERT_EQUAL_UINT16(2470, to);
+}
+
+static void test_single_channel_never_moves() {
+    ChanScores c(2460);
+    survey_all(c, 0, 0, -100, 0);
+    survey_all(c, 1, 0, -100, 0);
+    c.on_interference(2460, 0);
+    c.set_allowed(1ULL << 29);
+    uint16_t to = 0;
+    TEST_ASSERT_EQUAL_INT(0, c.best(0, 0, 2460, to));
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_best_skips_disallowed);
+    RUN_TEST(test_single_channel_never_moves);
     RUN_TEST(test_interference_penalty_decays_half_life_5min);
     RUN_TEST(test_worse_end_counts);
     RUN_TEST(test_busy_channel_scores_worse);

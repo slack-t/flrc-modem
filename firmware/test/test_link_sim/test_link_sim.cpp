@@ -1019,8 +1019,70 @@ static void test_survey_finds_quiet_channel_for_move() {
     TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
 }
 
+static bool in_list(uint16_t f, std::initializer_list<uint16_t> l) {
+    for (uint16_t x : l) if (x == f) return true;
+    return false;
+}
+
+static void test_link_stays_in_allowed_channels() {
+    Sim s(0, 0, 0);
+    const uint64_t allowed = (1ULL << 19) | (1ULL << 29) | (1ULL << 34);   // 2440, 2460, 2470
+    s.a->set_allowed(allowed);
+    s.b->set_allowed(allowed);
+    Source src(45, 500);
+    s.air.set_noise(2430, -110);                       // the quietest channel lies outside the list
+    s.air.set_noise(2440, -95);
+    s.air.set_noise(2470, -95);
+    bool stayed = true;
+    auto run_checked = [&](int64_t until) {
+        while (s.air.now() < until) {
+            s.run(s.air.now() + 10000, &src, nullptr);
+            for (int i = 0; i < 2; i++)
+                if (!in_list(s.air.radio(i).freq(), {2440, 2460, 2470})) stayed = false;
+        }
+    };
+    run_checked(50000000);
+    s.air.set_interferer(2460, -1, -70, 0.5);          // Wi-Fi-like at both ends
+    run_checked(s.air.now() + 15000000);
+    printf("allowed list: now on %u/%u, switches %u\n", s.a->current_freq(), s.air.radio(1).freq(),
+           (unsigned)s.a->chan_switches());
+    TEST_ASSERT_TRUE(stayed);
+    TEST_ASSERT_TRUE(in_list(s.a->current_freq(), {2440, 2470}));   // still moved off the interference
+    TEST_ASSERT_EQUAL_UINT16(s.air.radio(0).freq(), s.air.radio(1).freq());
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+}
+
+static void test_slave_refuses_forbidden_switch() {
+    Sim s(0, 0, 0, -1);
+    s.b->set_allowed(1ULL << 29);                      // slave: 2460 only; master: all
+    Source src(46, 500);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, kQuietNoiseDbm);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.air.set_interferer(2460, 1, -70, 0.5);           // the master wants to move away
+    bool stayed = true;
+    const int64_t until = s.air.now() + 20000000;
+    while (s.air.now() < until) {
+        s.run(s.air.now() + 10000, &src, nullptr);
+        if (s.air.radio(0).freq() != 2460 || s.air.radio(1).freq() != 2460) stayed = false;
+    }
+    Stats st{};
+    s.a->fill_stats(st);
+    printf("refused switch: on %u/%u, sw_refused %u, step %d\n", s.air.radio(0).freq(),
+           s.air.radio(1).freq(), (unsigned)st.sw_refused, s.a->step());
+    TEST_ASSERT_TRUE(stayed);
+    TEST_ASSERT_TRUE(st.sw_refused >= 1);
+    TEST_ASSERT_EQUAL(0, s.b->chan_switches());
+    s.a->set_rate_pin(2);                              // later switches are not blocked
+    TEST_ASSERT_TRUE(s.run_until_step(2, s.air.now() + 5000000, &src));
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_link_stays_in_allowed_channels);
+    RUN_TEST(test_slave_refuses_forbidden_switch);
     RUN_TEST(test_step_mismatch_never_links);
     RUN_TEST(test_margin_loss_curve);
     RUN_TEST(test_interferer_gives_crc_fail_at_true_rssi);

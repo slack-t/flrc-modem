@@ -100,8 +100,9 @@ int ChanScores::best(int step, int64_t now, uint16_t exclude_mhz, uint16_t& out_
     int bi = -1;
     float bs = 0;
     for (int i = 0; i < kCount; i++) {
-        if (i == ex) continue;
-        const float s = score((uint16_t)(kFirst + i * kStep), step, now);
+        const uint16_t mhz = (uint16_t)(kFirst + i * kStep);
+        if (i == ex || !allowed(mhz)) continue;
+        const float s = score(mhz, step, now);
         if (bi < 0 || s < bs - kTieDb) { bi = i; bs = s; continue; }
         if (std::fabs(s - bs) <= kTieDb && ex >= 0) {
             int di = i > ex ? i - ex : ex - i, db = bi > ex ? bi - ex : ex - bi;
