@@ -16,6 +16,7 @@ struct LinkStatus {
     int16_t margin_db = 0;
     uint16_t loss_pm = 0;
     uint64_t delivered_bytes = 0;
+    int64_t snap_us = 0;               // when this snapshot was taken
     int8_t chan_noise[ChanScores::kCount];
     LinkStatus() { for (int8_t& n : chan_noise) n = kNoiseNone; }
 };

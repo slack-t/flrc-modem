@@ -21,5 +21,8 @@ struct ScopeModel {
     ScopeModel();                                  // sets every chan_noise to kNoiseNone
 };
 
+// kbps for `bytes` delivered over `us`; 0 for no interval, clamped to 65535.
+uint16_t scope_kbps(uint64_t bytes, int64_t us);
+
 // fb: 1024 bytes in SSD1306 page layout (byte (y/8)*128 + x, bit y%8); cleared first.
 void scope_render(const ScopeModel& m, uint8_t* fb);

@@ -210,6 +210,13 @@ static void test_marker_off_table() {
     TEST_ASSERT_FALSE(any_lit(4, 123, 62, 63));
 }
 
+static void test_kbps_uses_real_interval() {
+    TEST_ASSERT_EQUAL_UINT16(80, scope_kbps(1000, 100000));     // 8000 bits in 100 ms
+    TEST_ASSERT_EQUAL_UINT16(800, scope_kbps(40000, 400000));   // a 4-snapshot window is not a dip
+    TEST_ASSERT_EQUAL_UINT16(0, scope_kbps(1000, 0));
+    TEST_ASSERT_EQUAL_UINT16(65535, scope_kbps(100000000ull, 1000000));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_corner_brackets);
@@ -229,5 +236,6 @@ int main() {
     RUN_TEST(test_spectrum_heights);
     RUN_TEST(test_channel_marker);
     RUN_TEST(test_marker_off_table);
+    RUN_TEST(test_kbps_uses_real_interval);
     return UNITY_END();
 }

@@ -35,12 +35,15 @@ void oled_task(void*) {
     static ScopeModel m;
     link_get_status(st);
     uint64_t prev = st.delivered_bytes;
+    int64_t prev_us = st.snap_us;
     TickType_t last = xTaskGetTickCount();
     for (;;) {
         vTaskDelayUntil(&last, pdMS_TO_TICKS(500));
         link_get_status(st);
         const uint64_t d = st.delivered_bytes >= prev ? st.delivered_bytes - prev : 0;
+        const int64_t dt = st.snap_us - prev_us;
         prev = st.delivered_bytes;
+        prev_us = st.snap_us;
         m.up = st.up;
         m.master = st.master;
         m.chan_mhz = st.chan_mhz;
@@ -48,7 +51,7 @@ void oled_task(void*) {
         m.step = st.step;
         m.margin_db = st.margin_db;
         m.loss_pm = st.loss_pm;
-        m.rx_kbps = (uint16_t)(d * 8 / 500);        // bytes per 500 ms -> kbps
+        if (dt > 0) m.rx_kbps = scope_kbps(d, dt);  // over the snapshots' real interval
         if (m.trace_len == kScopeTrace) {
             memmove(m.trace, m.trace + 1, sizeof m.trace - sizeof m.trace[0]);
             m.trace_len--;

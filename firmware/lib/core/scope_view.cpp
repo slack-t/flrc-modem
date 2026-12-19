@@ -136,6 +136,12 @@ void spectrum(const Canvas& c, const ScopeModel& m) {
 }
 }  // namespace
 
+uint16_t scope_kbps(uint64_t bytes, int64_t us) {
+    if (us <= 0) return 0;
+    const uint64_t k = bytes * 8000ull / (uint64_t)us;
+    return (uint16_t)(k > 65535 ? 65535 : k);
+}
+
 void scope_render(const ScopeModel& m, uint8_t* fb) {
     memset(fb, 0, kW * kH / 8);
     const Canvas c{fb};

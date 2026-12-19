@@ -35,8 +35,8 @@ RateMeter s_good_tx, s_good_rx;   // written by the link task, read under s_stat
 LinkStatus s_status;
 int8_t s_noise[ChanScores::kCount];   // display copy, refreshed in slices by the link task
 int s_noise_tick = 0;                 // next channel to refresh
-constexpr int kNoiseSlice = 1;
 uint32_t s_disp_copy_us_max = 0;      // worst cost of that refresh, in µs
+int64_t s_disp_slack_us_min = INT64_MAX;   // least time left to the next radio deadline when it ran
 
 // Airtime per packet for each coding rate (CR 3/4 measured; others estimated from the spike).
 MacTiming timing_for(uint8_t cr) {
@@ -111,13 +111,30 @@ size_t stats_extra(char* out, size_t cap) {
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     int n = snprintf(out, cap,
                      "%s goodput_tx_kbps=%u goodput_rx_kbps=%u cfg_role=%s cr=%u power=%d rdv=%u "
-                     "session=%04x cfg_rate=%d range_km=%u rssi_offset=%d disp_copy_us=%u",
+                     "session=%04x cfg_rate=%d range_km=%u rssi_offset=%d disp_copy_us=%u disp_slack_us=%lld",
                      s_state, (unsigned)s_good_tx.kbps(), (unsigned)s_good_rx.kbps(),
                      role_name(s_set.role), s_set.cr, s_set.power_dbm, s_set.rdv_mhz, s_session,
                      s_set.rate, s_set.range_km, s_radio.rssi_offset(),
-                     (unsigned)s_disp_copy_us_max);
+                     (unsigned)s_disp_copy_us_max,
+                     (long long)(s_disp_slack_us_min == INT64_MAX ? -1 : s_disp_slack_us_min));
     xSemaphoreGive(s_state_mutex);
     return n < 0 ? 0 : ((size_t)n < cap ? (size_t)n : cap - 1);
+}
+
+// One channel of the display's noise copy. Called only from the loop's idle branch (the
+// next radio deadline is more than 1.5 ms away), so it never delays a radio event.
+void refresh_display_noise() {
+    const int64_t t0 = esp_timer_get_time();
+    const int64_t slack = s_link->next_deadline_us() - t0;
+    if (slack < s_disp_slack_us_min) s_disp_slack_us_min = slack;
+    const ChanScores& sc = s_link->scores();
+    const int i = s_noise_tick;
+    s_noise_tick = (s_noise_tick + 1) % ChanScores::kCount;
+    if (!sc.display_noise((uint16_t)(ChanScores::kFirst + i * ChanScores::kStep), s_link->step(),
+                          s_noise[i]))
+        s_noise[i] = kNoiseNone;
+    const uint32_t dt = (uint32_t)(esp_timer_get_time() - t0);
+    if (dt > s_disp_copy_us_max) s_disp_copy_us_max = dt;
 }
 
 void publish_state() {
@@ -142,19 +159,11 @@ void publish_state() {
     ls.margin_db = (int16_t)s_link->margin_db();
     ls.loss_pm = s_link->loss_pm();
     ls.delivered_bytes = s_link->delivered_bytes();
-    {   // one channel per 100 ms snapshot: the display spectrum refreshes every 4 s
-        const int64_t t0 = esp_timer_get_time();
-        const ChanScores& sc = s_link->scores();
-        for (int k = 0; k < kNoiseSlice; k++, s_noise_tick = (s_noise_tick + 1) % ChanScores::kCount)
-            if (!sc.display_noise((uint16_t)(ChanScores::kFirst + s_noise_tick * ChanScores::kStep),
-                                  ls.step, s_noise[s_noise_tick]))
-                s_noise[s_noise_tick] = kNoiseNone;
-        const uint32_t dt = (uint32_t)(esp_timer_get_time() - t0);
-        if (dt > s_disp_copy_us_max) s_disp_copy_us_max = dt;
-    }
+    ls.snap_us = esp_timer_get_time();
     memcpy(ls.chan_noise, s_noise, sizeof s_noise);
     const int64_t now = esp_timer_get_time();
-    xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    // Never wait in the radio task: if a reader holds the lock, skip this snapshot.
+    if (xSemaphoreTake(s_state_mutex, 0) != pdTRUE) return;
     s_good_tx.sample(s_link->acked_bytes(), now);
     s_good_rx.sample(s_link->delivered_bytes(), now);
     memcpy(s_state, buf, sizeof s_state);
@@ -195,6 +204,7 @@ void link_task(void*) {
     if (!s_radio.init()) host_sendf(FrameType::LOG, "ERR radio init");
     build_link();
     int64_t last_pub = 0;
+    int64_t last_noise = 0;
     for (;;) {
         if (rtest_poll(s_radio)) s_restart = true;   // raw tests leave the radio in another state
         if (s_restart.exchange(false)) build_link();
@@ -218,7 +228,10 @@ void link_task(void*) {
         if (now - last_pub > 100000) { publish_state(); last_pub = now; }
         // Sleep only when the next deadline is far; turnaround needs sub-ms timing.
         int64_t wait = s_link->next_deadline_us() - esp_timer_get_time();
-        if (wait > 1500) ulTaskNotifyTake(pdTRUE, 1);
+        if (wait > 1500) {
+            if (now - last_noise > 100000) { refresh_display_noise(); last_noise = now; }
+            ulTaskNotifyTake(pdTRUE, 1);
+        }
     }
 }
 
