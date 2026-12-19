@@ -24,6 +24,9 @@ public:
     // Test hook: the chip forgets its configuration (as after a silent reset).
     // New TX power on the running radio (standby, SetTxParams, back to RX); kept by recover().
     void set_power(int8_t dbm);
+    // PA board's RF switch: RXEN (GPIO 21) high while receiving, TXEN (GPIO 10) high while
+    // sending. Off: both pins are left alone (plain board). Call before configure().
+    void set_pa(bool on);
     void inject_chip_reset() { hw_reset(); }
     // Test hook (`rtest rssi_offset`): subtracted from every RSSI the board measures,
     // so the bench can play a weak link. Safe to set from another task; never saved.
@@ -52,6 +55,7 @@ private:
     std::atomic<int8_t> rssi_offset_{0};
     int8_t pkt_rssi();                              // GetPacketStatus RSSI, offset applied
     int8_t offset_rssi(int raw) const;
+    bool pa_ = false;
     uint8_t pkt_len_ = 0;          // payload length currently in the packet params
     bool busy_fault_ = false;
     bool in_recover_ = false;

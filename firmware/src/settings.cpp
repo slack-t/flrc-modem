@@ -23,13 +23,18 @@ Settings settings_load() {
     uint8_t u8;
     int8_t i8;
     uint16_t u16;
+    uint64_t u64;
     if (nvs_get_u8(h, "role", &u8) == ESP_OK && u8 <= 2) s.role = (Role)u8;
     if (nvs_get_u8(h, "cr", &u8) == ESP_OK && (u8 == 12 || u8 == 34 || u8 == 11)) s.cr = u8;
-    if (nvs_get_i8(h, "power", &i8) == ESP_OK && i8 >= -18 && i8 <= 13) s.power_dbm = i8;
-    if (nvs_get_u16(h, "rdv", &u16) == ESP_OK && u16 >= 2402 && u16 <= 2480) s.rdv_mhz = u16;
+    if (nvs_get_u8(h, "board", &u8) == ESP_OK && u8 <= 2) s.board = (Board)u8;
+    if (nvs_get_i8(h, "power", &i8) == ESP_OK && i8 >= -18 && i8 <= 20) s.power_dbm = i8;
+    if (nvs_get_u16(h, "rdv", &u16) == ESP_OK && chan_bit(u16) >= 0) s.rdv_mhz = u16;
+    if (nvs_get_u64(h, "chans", &u64) == ESP_OK && u64 != 0 && !(u64 & ~kChanAll)) s.chan_mask = u64;
     if (nvs_get_i8(h, "rate", &i8) == ESP_OK && i8 >= -1 && i8 <= 3) s.rate = i8;
     if (nvs_get_u8(h, "range", &u8) == ESP_OK && u8 <= 100) s.range_km = u8;
     nvs_close(h);
+    s.chan_mask |= 1ULL << chan_bit(s.rdv_mhz);   // the rendezvous is always allowed
+    s.power_dbm = (int8_t)clamp_power(s.board, s.power_dbm);
     return s;
 }
 
@@ -41,7 +46,8 @@ bool settings_save(const Settings& s) {
               nvs_set_u8(h, "cr", s.cr) == ESP_OK &&
               nvs_set_i8(h, "power", s.power_dbm) == ESP_OK &&
               nvs_set_u16(h, "rdv", s.rdv_mhz) == ESP_OK && nvs_set_i8(h, "rate", s.rate) == ESP_OK &&
-              nvs_set_u8(h, "range", s.range_km) == ESP_OK && nvs_commit(h) == ESP_OK;
+              nvs_set_u8(h, "range", s.range_km) == ESP_OK && nvs_set_u64(h, "chans", s.chan_mask) == ESP_OK &&
+              nvs_set_u8(h, "board", (uint8_t)s.board) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
     return ok;
 }

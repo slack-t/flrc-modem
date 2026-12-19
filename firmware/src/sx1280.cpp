@@ -7,7 +7,7 @@
 
 namespace {
 constexpr int PIN_SCK = 5, PIN_MISO = 3, PIN_MOSI = 6, PIN_NSS = 7, PIN_RST = 8, PIN_BUSY = 36,
-              PIN_DIO1 = 9;
+              PIN_DIO1 = 9, PIN_RXEN = 21, PIN_TXEN = 10;
 constexpr int SPI_HZ = 10 * 1000 * 1000;
 constexpr uint32_t BUSY_TIMEOUT_US = 5000;
 
@@ -249,7 +249,29 @@ void Sx1280::set_freq(uint16_t mhz) {
     cmd(OP_SET_RF_FREQ, fp, 3);
 }
 
+void Sx1280::set_pa(bool on) {
+    if (!on) {
+        if (pa_) {                                  // was a PA board: release the pins
+            gpio_reset_pin((gpio_num_t)PIN_RXEN);
+            gpio_reset_pin((gpio_num_t)PIN_TXEN);
+        }
+        pa_ = false;
+        return;
+    }
+    pa_ = true;
+    gpio_config_t out = {};
+    out.pin_bit_mask = (1ULL << PIN_RXEN) | (1ULL << PIN_TXEN);
+    out.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&out);
+    gpio_set_level((gpio_num_t)PIN_TXEN, 0);
+    gpio_set_level((gpio_num_t)PIN_RXEN, 1);
+}
+
 void Sx1280::start_rx() {
+    if (pa_) {
+        gpio_set_level((gpio_num_t)PIN_TXEN, 0);
+        gpio_set_level((gpio_num_t)PIN_RXEN, 1);
+    }
     set_payload_len(kMaxLen);
     set_buf_base(0x00, 0x00);
     clr_irq(IRQ_ALL);
@@ -262,6 +284,10 @@ void Sx1280::start_rx() {
 size_t Sx1280::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_t n) {
     if (n == 0) return 0;
     cmd1(OP_SET_STANDBY, 0x00);  // leave continuous RX
+    if (pa_) {
+        gpio_set_level((gpio_num_t)PIN_RXEN, 0);
+        gpio_set_level((gpio_num_t)PIN_TXEN, 1);
+    }
     clr_irq(IRQ_ALL);
     uint8_t cur = 0x00;
     write_buf(cur, pkts[0], lens[0]);

@@ -12,6 +12,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "host_task.h"
+#include "board.h"
+#include "chanlist.h"
 #include "link.h"
 #include "phy_step.h"
 #include "rate.h"
@@ -68,7 +70,8 @@ void build_link() {
     RadioConfig rc;
     rc.freq_mhz = s_set.rdv_mhz;
     rc.cr = s_set.cr;
-    rc.power_dbm = s_set.power_dbm;
+    rc.power_dbm = chip_dbm(s_set.board, s_set.power_dbm);
+    s_radio.set_pa(s_set.board != Board::STD);       // unset: drive the switch to be safe
     if (!s_radio.configure(rc)) host_sendf(FrameType::LOG, "ERR radio configure");
     // A possible master ranks the channels by noise first: 5 ms per channel, peak RSSI.
     static int8_t noise[ChanScores::kCount];
@@ -91,6 +94,7 @@ void build_link() {
     s_radio.start_rx();
     const uint32_t prop_us = (uint32_t)s_set.range_km * 3336u / 1000u;   // light: 3.336 us/km
     s_link = new Link(s_radio, s_set.role, s_mac_lo, s_session, egress_sink, nullptr, prop_us, s_set.rdv_mhz);
+    s_link->set_allowed(s_set.chan_mask);
     if (s_set.cr != 34) {
         // Manual test mode: 1.3 Mbaud at that coding rate on both boards, no rate ladder.
         MacTiming t = timing_for(s_set.cr);
@@ -108,12 +112,16 @@ void build_link() {
 }
 
 size_t stats_extra(char* out, size_t cap) {
+    char chans[200];
+    chanlist_format(s_set.chan_mask, chans, sizeof chans);
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     int n = snprintf(out, cap,
-                     "%s goodput_tx_kbps=%u goodput_rx_kbps=%u cfg_role=%s cr=%u power=%d rdv=%u "
+                     "%s goodput_tx_kbps=%u goodput_rx_kbps=%u cfg_role=%s cr=%u power=%d chip=%d board=%s "
+                     "rdv=%u chanlist=%s "
                      "session=%04x cfg_rate=%d range_km=%u rssi_offset=%d disp_copy_us=%u disp_slack_us=%lld",
                      s_state, (unsigned)s_good_tx.kbps(), (unsigned)s_good_rx.kbps(),
-                     role_name(s_set.role), s_set.cr, s_set.power_dbm, s_set.rdv_mhz, s_session,
+                     role_name(s_set.role), s_set.cr, s_set.power_dbm, chip_dbm(s_set.board, s_set.power_dbm),
+                     board_name(s_set.board), s_set.rdv_mhz, chans, s_session,
                      s_set.rate, s_set.range_km, s_radio.rssi_offset(),
                      (unsigned)s_disp_copy_us_max,
                      (long long)(s_disp_slack_us_min == INT64_MAX ? -1 : s_disp_slack_us_min));
@@ -145,7 +153,7 @@ void publish_state() {
     C(tx_new) C(tx_retx) C(abandoned) C(link_rejected_len) C(rx_seg) C(rx_dup)
     C(rx_out_of_window) C(sdu_delivered) C(sdu_crc_fail) C(resync) C(peer_restart) C(sync_loss)
     C(bursts_tx) C(ctrl_rx) C(data_rx) C(pkt_unknown) C(peer_lost_pkts)
-    C(chan_switch) C(chan_fallback) C(chan_revert) C(chan_interference) C(chan_survey_better)
+    C(chan_switch) C(chan_fallback) C(chan_revert) C(sw_refused) C(chan_interference) C(chan_survey_better)
     C(rate_down) C(rate_up) C(rate_up_failed) C(rate_revert) C(rate_fallback)
 #undef C
     char buf[sizeof s_state];
@@ -208,7 +216,7 @@ void link_task(void*) {
     for (;;) {
         if (rtest_poll(s_radio)) s_restart = true;   // raw tests leave the radio in another state
         if (s_restart.exchange(false)) build_link();
-        if (s_power_pending.exchange(false)) s_radio.set_power(s_set.power_dbm);
+        if (s_power_pending.exchange(false)) s_radio.set_power(chip_dbm(s_set.board, s_set.power_dbm));
         if (s_rate_pending.exchange(false)) s_link->set_rate_pin(s_set.rate);
         if (s_channels_req.exchange(false)) snapshot_channels();
         // Feed host SDUs while the send stream has room for them.
@@ -252,19 +260,69 @@ void cmd_mode(int argc, char** argv, char* reply, size_t cap) {
 }
 
 void cmd_power(int argc, char** argv, char* reply, size_t cap) {
-    int p = argc == 2 ? atoi(argv[1]) : 99;
-    if (p < -18 || p > 13) { snprintf(reply, cap, "ERR usage: power -18..13"); return; }
+    int lo, hi;
+    power_range(s_set.board, lo, hi);
+    char* end = nullptr;
+    const long p = argc == 2 ? strtol(argv[1], &end, 10) : 99;
+    if (argc != 2 || !end || *end || p < lo || p > hi) {
+        snprintf(reply, cap, "ERR usage: power %d..%d (board %s)", lo, hi, board_name(s_set.board));
+        return;
+    }
     s_set.power_dbm = (int8_t)p;
     s_power_pending = true;                    // applied in place: no link rebuild
-    snprintf(reply, cap, "OK power=%d", p);
+    snprintf(reply, cap, "OK power=%d chip=%d", (int)p, chip_dbm(s_set.board, (int)p));
 }
 
 void cmd_rdv(int argc, char** argv, char* reply, size_t cap) {
-    int f = argc == 2 ? atoi(argv[1]) : 0;
-    if (f < 2402 || f > 2480) { snprintf(reply, cap, "ERR usage: rdv 2402..2480"); return; }
+    char* end = nullptr;
+    const long f = argc == 2 ? strtol(argv[1], &end, 10) : 0;
+    if (argc != 2 || !end || *end || f < 2402 || f > 2480 || chan_bit((uint16_t)f) < 0) {
+        snprintf(reply, cap, "ERR usage: rdv 2402..2480 (even MHz)");
+        return;
+    }
+    if (!chanlist_has(s_set.chan_mask, (uint16_t)f)) {
+        snprintf(reply, cap, "ERR rdv %ld is not in the chanlist", f);
+        return;
+    }
     s_set.rdv_mhz = (uint16_t)f;
     s_restart = true;
-    snprintf(reply, cap, "OK rdv=%d", f);
+    snprintf(reply, cap, "OK rdv=%ld", f);
+}
+
+void cmd_chanlist(int argc, char** argv, char* reply, size_t cap) {
+    uint64_t m = 0;
+    if (argc != 2 || !chanlist_parse(argv[1], m)) {
+        snprintf(reply, cap, "ERR usage: chanlist all|wifi-gaps|MHZ[-MHZ][,...]");
+        return;
+    }
+    if (!chanlist_has(m, s_set.rdv_mhz)) {
+        snprintf(reply, cap, "ERR rdv %u is not in that list: set rdv first", s_set.rdv_mhz);
+        return;
+    }
+    s_set.chan_mask = m;
+    s_restart = true;
+    char f[200];
+    chanlist_format(m, f, sizeof f);
+    snprintf(reply, cap, "OK chanlist=%s", f);
+}
+
+void cmd_board(int argc, char** argv, char* reply, size_t cap) {
+    Board b;
+    if (argc != 2 || !parse_board(argv[1], b)) { snprintf(reply, cap, "ERR usage: board std|pa"); return; }
+    s_set.board = b;
+    s_set.power_dbm = (int8_t)clamp_power(b, s_set.power_dbm);
+    s_restart = true;                          // PA switch pins and power on the rebuilt link
+    snprintf(reply, cap, "OK board=%s power=%d chip=%d", board_name(b), s_set.power_dbm,
+             chip_dbm(b, s_set.power_dbm));
+}
+
+void cmd_config(int, char**, char* reply, size_t cap) {
+    char f[200], r[8];
+    chanlist_format(s_set.chan_mask, f, sizeof f);
+    snprintf(r, sizeof r, s_set.rate < 0 ? "auto" : "%d", s_set.rate);
+    snprintf(reply, cap, "OK role=%s cr=%u rate=%s range=%u rdv=%u chanlist=%s board=%s power=%d chip=%d",
+             role_name(s_set.role), s_set.cr, r, s_set.range_km, s_set.rdv_mhz, f, board_name(s_set.board),
+             s_set.power_dbm, chip_dbm(s_set.board, s_set.power_dbm));
 }
 
 void cmd_rate(int argc, char** argv, char* reply, size_t cap) {
@@ -348,6 +406,9 @@ void link_start(const Settings& s, uint16_t session) {
     host_register_cmd("rate", cmd_rate);
     host_register_cmd("range", cmd_range);
     host_register_cmd("channels", cmd_channels);
+    host_register_cmd("chanlist", cmd_chanlist);
+    host_register_cmd("board", cmd_board);
+    host_register_cmd("config", cmd_config);
     host_register_cmd("save", cmd_save);
     host_register_cmd("reboot", cmd_reboot);
     xTaskCreatePinnedToCore(link_task, "link", 8192, nullptr, 10, nullptr, 1);
