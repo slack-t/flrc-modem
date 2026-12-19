@@ -24,6 +24,7 @@ class FakeModem:
         self.hello_delay = hello_delay
         self.overrun = 0
         self.stats_text = "link_up=1 rate_kbps=975"   # answer to the `stats` command
+        self.cmd_handler = None   # other commands: fn(line) -> RESP text
         self._dec = hl.Decoder()
         self._out = bytearray()
         self._lock = threading.Lock()
@@ -50,6 +51,8 @@ class FakeModem:
                     self._emit(hl.HELLO, text)
             elif ftype == hl.CMD and payload == b"stats":
                 self._emit(hl.STATS, self.stats_text.encode())
+            elif ftype == hl.CMD and self.cmd_handler:
+                self._emit(hl.RESP, self.cmd_handler(payload.decode()).encode())
             elif ftype == hl.DATA:
                 if self.model_buffers:
                     if self.free <= 0:

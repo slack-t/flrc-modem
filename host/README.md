@@ -21,6 +21,29 @@ python -m flrc.flrcctl rdv 2460          # rendezvous channel (MHz); `save` keep
 python -m flrc.flrcctl tput --tx --seconds 30 --size 500   # needs a `--rx` on the peer
 ```
 
+### Board settings: `flrcctl config`
+
+Without options it shows the board's settings. With options it changes them in an
+order the board accepts (the rendezvous must always be inside the channel list),
+then shows the result; `--save` stores it in flash.
+
+```bash
+python -m flrc.flrcctl config
+# Stay between the Wi-Fi channels, rendezvous on 2450, PA board at 10 dBm out:
+python -m flrc.flrcctl config --chanlist wifi-gaps --rdv 2450 --board pa --power 10 --save
+# One fixed channel:
+python -m flrc.flrcctl config --chanlist 2450 --rdv 2450 --save
+```
+
+- `--chanlist`: `all`, `wifi-gaps` (2424, 2450, 2474–2478) or `MHZ[-MHZ][,...]` on the
+  2 MHz grid 2402–2480. The link never transmits outside it.
+- `--board std|pa` and `--power` (output dBm): std −18…13, pa −1…20 (the chip runs
+  17 dB lower, never above +3 dBm). A board never set to std or pa is held at +3 dBm.
+  Keep the EIRP within your local limit (antenna gain included).
+- Set the same chanlist and rdv on both boards; each board is configured over its own
+  USB port. A slave refuses a switch outside its list, so mismatched lists cost speed,
+  never a transmission on a forbidden channel.
+
 Opening the port does not reset the board (the device class drops RTS before DTR).
 
 ## Reticulum

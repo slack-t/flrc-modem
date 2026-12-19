@@ -3,7 +3,7 @@ import argparse
 import sys
 import time
 
-from . import tput
+from . import config, tput
 from .device import Device
 
 
@@ -14,11 +14,21 @@ def main(argv=None):
     sub.add_parser("hello")
     sub.add_parser("stats")
     for name, help_ in (("role", "master|slave|auto"), ("mode", "coding rate 12|34|11"),
-                        ("power", "dBm, -18..13"), ("rdv", "rendezvous MHz"),
+                        ("power", "output dBm (std -18..13, pa -1..20, unset -18..3)"), ("rdv", "rendezvous MHz"),
                         ("rate", "auto|0..3 (rate step; acted on by the master)"),
                         ("range", "link length in km, 0..100 (propagation delay)")):
         sub.add_parser(name, help=help_).add_argument("value")
     sub.add_parser("channels", help="per-channel noise score at both ends")
+    g = sub.add_parser("config", help="show this board's settings, or change several in a safe order")
+    g.add_argument("--board", choices=("std", "pa"))
+    g.add_argument("--power", type=int, help="output dBm")
+    g.add_argument("--chanlist", help="all | wifi-gaps | MHZ[-MHZ][,...]")
+    g.add_argument("--rdv", type=int, help="rendezvous MHz (must be in the chanlist)")
+    g.add_argument("--role", choices=("master", "slave", "auto"))
+    g.add_argument("--mode", choices=("12", "34", "11"))
+    g.add_argument("--rate", help="auto|0..3")
+    g.add_argument("--range", type=int, help="km, 0..100")
+    g.add_argument("--save", action="store_true", help="store the result in flash")
     sub.add_parser("save", help="store settings in flash")
     sub.add_parser("reboot")
     c = sub.add_parser("cmd", help="send a raw command and print replies")
@@ -56,6 +66,8 @@ def main(argv=None):
             r = dev.command(f"{a.action} {a.value}")
             print(r)
             return 1 if r.startswith("ERR") else 0
+        elif a.action == "config":
+            return run_config(dev, a)
         elif a.action in ("save", "reboot"):
             print(dev.command(a.action))
         elif a.action == "tput":
@@ -78,6 +90,34 @@ def main(argv=None):
                         return 1
                     print(line, flush=True)
             return 0 if not line.startswith("ERR") else 1
+    return 0
+
+
+def run_config(dev, a):
+    want = {k: getattr(a, k) for k in ("board", "power", "chanlist", "rdv", "role", "mode", "rate", "range")
+            if getattr(a, k) is not None}
+    try:
+        cur = config.parse_config(dev.command("config"))
+        cmds = config.plan_commands(cur, want)
+    except ValueError as e:
+        print(f"ERR {e}")
+        return 1
+    if a.save:
+        cmds.append("save")
+    for line in cmds:
+        r = dev.command(line)
+        print(f"> {line}: {r}")
+        if not r.startswith("OK"):
+            return 1
+    if cmds:
+        try:
+            cur = config.parse_config(dev.command("config"))
+        except ValueError as e:
+            print(f"ERR {e}")
+            return 1
+    width = max(len(k) for k in cur)
+    for k, v in cur.items():
+        print(f"{k:<{width}}  {v}")
     return 0
 
 
