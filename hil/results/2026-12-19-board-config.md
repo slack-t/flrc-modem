@@ -83,7 +83,25 @@ decrement `s_granted` between the two reads, granting one credit too many. It on
 once the ingress pool fills, here because the link was slow. The link was slow because
 the master (the Pi) kept the hold-off from three failed step-up trials while the
 laptop's link restarted, so it stayed at step 3 (244 kbps) with 44 dB of margin.
-The race dates from the credit transport (180eb83); not fixed yet.
+The race dates from the credit transport (180eb83).
+
+**Fix:** `credits_to_grant` (`lib/core/credit.h`) reads `granted` before `free`, so a
+frame handled between the two reads can only make the grant one short (made up on the
+next grant), never one too many. Unit test `test_credit` failed on the old order
+(grant 2 with 1 really free) and passes on the new one.
+
+Slow-link check (Pi pinned to `rate 3`, laptop sends 100-byte SDUs for 60 s):
+
+| firmware | runs | lost SDUs | `ingress_overrun` |
+|---|---|---|---|
+| before the fix | 3 | 1, 0, 1 | 1, 0, 1 |
+| after the fix | 5 | 0 each | 0 each |
+
+(500-byte SDUs before the fix: 2 runs, no loss; fewer grants per second make the race rarer.)
+
+After the fix, `test_link_hil` (60 s runs): 7/8 pass with no gaps. One-way failed once on
+speed only (196 kbps, no loss): it started right after `rate auto` replaced the pinned
+rate 3, while the master was still climbing. The repeat gave 599.2 kbps.
 
 ## After the review fixes
 
