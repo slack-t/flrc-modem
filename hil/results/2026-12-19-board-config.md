@@ -56,7 +56,7 @@ LilyGO's figures (3 dBm in ≈ 20 dBm out), not measured.
 - Command lines up to 255 characters: a valid 129-character chanlist
   (13 two-channel runs, with 2458-2460) was refused as malformed before (cut at 127),
   now `OK`; a 300-character line gets `ERR line too long`.
-- Master learns refused channels: mismatch test (laptop `all`, Pi `2460`) 3/3 runs
+- Master learns refused channels: mismatch test (laptop `all`, Pi `2460`) 4/4 runs
   pass, `sw_refused` 1–2 per run (before: about one per second in the simulator).
   Goodput in these runs 370, 506, 462, 189 kbps: 2460 had loss bursts then (the
   interference counter rose) and the restricted slave leaves no channel to move to,
