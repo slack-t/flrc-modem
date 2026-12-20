@@ -295,6 +295,27 @@ static void test_early_loss_needs_long_margin_history() {
     TEST_ASSERT_TRUE(at - lost <= 640 * kS);
 }
 
+// A peer restart is not the faster step's fault: its hold-offs are forgotten.
+static void test_peer_restart_clears_holdoff() {
+    ChanScores c(2460);
+    fill_scores(c, -100);
+    LinkPolicy p(c);
+    p.on_rate_applied(1, false, 0);
+    int64_t t = 0, at;
+    for (int i = 0; i < 2; i++) {
+        TEST_ASSERT_EQUAL(Act::RATE_UP, run_until(p, in_both(dq(-80), 1), t, t + 1200 * kS, at).act);
+        p.on_rate_applied(0, true, at);
+        run_until(p, in_both(dq(-92, kLoss10), 0), at + kS / 2, at + 6 * kS, t);
+        p.on_rate_applied(1, false, t);
+    }
+    TEST_ASSERT_EQUAL(120, p.hold_off_s(0));
+    p.on_peer_restart(t);
+    TEST_ASSERT_EQUAL(0, p.hold_off_s(0));
+    Decision d = run_until(p, in_both(dq(-80), 1), t + kS / 2, t + 60 * kS, at);
+    TEST_ASSERT_EQUAL(Act::RATE_UP, d.act);
+    TEST_ASSERT_TRUE(at - t < 30 * kS);                // no 2-minute wait
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_margin_uses_noise_floor_when_above_sensitivity);
@@ -310,6 +331,7 @@ int main() {
     RUN_TEST(test_step_up_after_10s_clean_with_8db_margin);
     RUN_TEST(test_failed_trial_returns_one_step_and_doubles_holdoff);
     RUN_TEST(test_successful_trial_resets_holdoff);
+    RUN_TEST(test_peer_restart_clears_holdoff);
     RUN_TEST(test_first_link_skips_settle_recovery_does_not);
     RUN_TEST(test_pin_forces_step_and_blocks_climb);
     RUN_TEST(test_initial_move_from_rendezvous);

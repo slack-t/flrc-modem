@@ -81,6 +81,15 @@ void LinkPolicy::on_link_lost_to_slowest(int64_t now) {
     settle_until_ = now + kSettleUs;
 }
 
+void LinkPolicy::on_peer_restart(int64_t) {
+    trial_ = false;
+    for (int k = 0; k < kStepCount; k++) {
+        fails_[k] = 0;
+        failed_at_[k] = 0;
+        unstable_[k] = false;
+    }
+}
+
 void LinkPolicy::on_first_link(int64_t now) {
     fast_climb_ = true;
     clean_since_ = now;

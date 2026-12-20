@@ -51,6 +51,9 @@ public:
     void on_trial_result(bool ok, int64_t now);
     void on_link_lost_to_slowest(int64_t now);
     void on_first_link(int64_t now);
+    // The peer restarted: failed climbs (often caused by the restart itself) no longer
+    // count, so the hold-offs and "unstable" marks are cleared.
+    void on_peer_restart(int64_t now);
     void on_channel_applied(uint16_t mhz, int64_t now);
     // The boot scan (or a fallback to rendezvous) gives fresh noise data: the next
     // evaluation may move off the rendezvous channel once, to the best channel.

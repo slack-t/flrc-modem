@@ -339,6 +339,7 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
         // Complete records from it are delivered or counted; everything towards it
         // that it had not acknowledged is sent again from seq 0.
         peer_restart_++;
+        policy_.on_peer_restart(p.t_us);                // failed climbs were likely the restart
         confirmed_ = 0;                                 // its channel list may have changed
         scores_.set_allowed(allowed_);
         sdu_drop_restart_ += rx_.restart();
