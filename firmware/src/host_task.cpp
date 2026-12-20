@@ -1,4 +1,5 @@
 #include "host_task.h"
+#include "credit.h"
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
@@ -130,7 +131,7 @@ void cmd_task(void*) {
 
 void grant_credits(int64_t& last_us) {
     xSemaphoreTake(s_credit_mutex, portMAX_DELAY);
-    int give = free_ingress() - s_granted;
+    int give = credits_to_grant([] { return s_granted.load(); }, free_ingress);
     int64_t now = esp_timer_get_time();
     if (give >= 4 || (give > 0 && now - last_us >= 10000)) {
         uint8_t p[2] = {(uint8_t)give, (uint8_t)(give >> 8)};
