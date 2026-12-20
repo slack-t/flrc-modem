@@ -1,0 +1,52 @@
+# Board configuration on the boards (2026-12-20)
+
+Firmware with `chanlist`, `board`, `config`, the stricter `power`/`rdv`, the PA switch
+pins and the master's give-up on unechoed switches (`sw_refused`). Both boards plain
+T3S3 SX1280, set to `board std` in RAM, power −10 dBm, nothing saved.
+
+## Commands (Task 4, both boards)
+
+| Command | Reply |
+|---|---|
+| `config` (fresh boot) | `OK role=auto cr=34 rate=auto range=0 rdv=2460 chanlist=all board=unset power=-10 chip=-10` |
+| `chanlist 2461` | `ERR usage: chanlist all\|wifi-gaps\|MHZ[-MHZ][,...]` |
+| `chanlist 2440` | `ERR rdv 2460 is not in that list: set rdv first` |
+| `power 20` (unset) | `ERR usage: power -18..3 (board unset)` |
+| `board std` | `OK board=std power=-10 chip=-10` |
+| `power 13` / `power -18` | `OK power=13 chip=13` / `OK power=-18 chip=-18` |
+
+Link UP on both after each restart.
+
+## `hil/test_config_hil.py`: 3/3 passed (288 s)
+
+STATS sampled every second on both ends during traffic; boards set with `flrcctl config`.
+
+| Test | Channels seen | Traffic |
+|---|---|---|
+| Fixed channel 2450 (both) | laptop [2450], Pi [2450] | two-way 60 s: 301.0 / 318.5 kbps, 0 gaps |
+| Allowed list 2440–2460 (both) | laptop [2460], Pi [2460] | one-way 120 s: 599.9 kbps (602 over the window), 0 gaps, all SDUs |
+| Laptop (master) `all`, Pi (slave) `2460` | laptop [2460], Pi [2460] | one-way 60 s: 594.5 kbps, 0 gaps; master `sw_refused=1` |
+
+The bench is quiet enough that the 2440–2460 list never needed a move; the channel
+choice inside a list is covered by the simulator (`test_link_stays_in_allowed_channels`).
+
+## Existing suites
+
+`test_link_hil.py` (one-way 120 s) + `test_channel_hil.py`: 9/9 passed. The channel test
+now starts on 2438 MHz (inside Wi-Fi channel 6): 2437 is off the 2 MHz grid and the
+board refuses it as rendezvous now. It settled on 2402 after 3 s; 590.4 kbps, 1.35 % loss.
+
+| Goodput | Before (CRC-16, `2026-12-19-torn-rx.md`) | Now |
+|---|---|---|
+| One-way 120 s | 598.3 / 598.8 kbps | 599.2 kbps (repeat run) |
+| Two-way laptop / Pi rx | 298.4 / 316.9, 299.3 / 317.5 | 301.4 / 319.1 |
+
+The first one-way run in the suite gave 547 kbps: it started right after the config tests
+had restarted the link, while it was still climbing from the slowest step (as "run 1"
+in the earlier results). The repeat gave 599.2 kbps. No slowdown of the data path.
+
+## PA board
+
+Not yet checked on hardware: RXEN (GPIO 21) / TXEN (GPIO 10) switching and the power
+mapping need the user's PA board. The amplifier gain of 17 dB is an estimate from
+LilyGO's figures (3 dBm in ≈ 20 dBm out), not measured.

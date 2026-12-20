@@ -1,6 +1,6 @@
 """On-air channel management. Run: pytest hil/test_channel_hil.py -m hil -s
 
-Starts both boards on 2437 MHz (Wi-Fi channel 6, the office router) and expects the
+Starts both boards on 2438 MHz (inside Wi-Fi channel 6, the office router; the grid has no 2437) and expects the
 link to settle on a clean channel by itself within 30 s.
 """
 import pathlib
@@ -22,9 +22,9 @@ def set_rdv(mhz):
         run(where, ["rdv", str(mhz)], stdout=subprocess.DEVNULL)
 
 
-def test_starts_on_2437_moves_off():
+def test_starts_on_2438_moves_off():
     try:
-        set_rdv(2437)
+        set_rdv(2438)
         t0 = time.time()
         settled = None
         while time.time() - t0 < 30:
@@ -32,10 +32,10 @@ def test_starts_on_2437_moves_off():
             lo, pi = stats("local"), stats("pi")
             print(f"\n{time.time() - t0:4.0f}s laptop {lo['role']} {lo['link']} chan={lo['chan']} "
                   f"loss_pm={lo['chan_loss_pm']} | pi {pi['role']} {pi['link']} chan={pi['chan']}")
-            if (lo["link"] == pi["link"] == "UP" and lo["chan"] == pi["chan"] != "2437"):
+            if (lo["link"] == pi["link"] == "UP" and lo["chan"] == pi["chan"] != "2438"):
                 settled = int(lo["chan"])
                 break
-        assert settled, "link did not leave 2437 within 30 s"
+        assert settled, "link did not leave 2438 within 30 s"
         print(f"settled on {settled} MHz after {time.time() - t0:.0f} s")
         # Loss on the new channel, measured under load.
         tx, rx = tput(["--rx"], ["--tx", "--size", "500"], 15)
