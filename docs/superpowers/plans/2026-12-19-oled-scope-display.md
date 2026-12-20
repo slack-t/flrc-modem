@@ -88,7 +88,7 @@ void scope_render(const ScopeModel& m, uint8_t* fb);   // fb: 1024 bytes, cleare
 
 - [ ] **Step 0: Take the throughput baseline before any change**
 
-The boards already run the branch firmware (commit `3d25a38`, which matches `a502f37`), so nothing needs to be flashed.
+The boards already run the branch firmware (commit `08d1c37`, which matches `1934e9b`), so nothing needs to be flashed.
 
 - Run `.venv/bin/python -m pytest hil/test_link_hil.py::test_goodput_one_way_long hil/test_link_hil.py::test_bidirectional -s` **3 times**.
 - Write each run's `goodput_kbps`, `abandoned` and `ingress_overrun` into a new `hil/results/2026-12-19-display.md`, under "Baseline".

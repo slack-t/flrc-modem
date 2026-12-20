@@ -280,7 +280,7 @@ first move uses that, like today.
   reach on their own after a sync loss (5.6). Only after that fails does today's 3 s
   rendezvous fallback apply.
 - **The ARQ keeps all state** across the change, and its give-up limits are held
-  during the switch, like the outage hold in abdc779. `MacTiming` changes with the
+  during the switch, like the outage hold in 3188f56. `MacTiming` changes with the
   step; segment numbers and windows don't.
 
 ### 5.6 Finding each other

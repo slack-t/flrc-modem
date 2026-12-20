@@ -53,3 +53,7 @@ over ssh. Put that host's `user@host` in `hil/.pi_host` (not committed), or set 
 2.4 GHz ISM limits apply where you operate. In the EU (ETSI EN 300 328) that is 20 dBm EIRP,
 antenna gain included. With a high-gain antenna the PA board exceeds that even at its lowest
 output (about +8 dBm), so use a plain board there.
+
+## License
+
+GPL-3.0, see [LICENSE](LICENSE).

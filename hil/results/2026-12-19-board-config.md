@@ -83,7 +83,7 @@ decrement `s_granted` between the two reads, granting one credit too many. It on
 once the ingress pool fills, here because the link was slow. The link was slow because
 the master (the Pi) kept the hold-off from three failed step-up trials while the
 laptop's link restarted, so it stayed at step 3 (244 kbps) with 44 dB of margin.
-The race dates from the credit transport (180eb83).
+The race dates from the credit transport (58d96c0).
 
 **Fix:** `credits_to_grant` (`lib/core/credit.h`) reads `granted` before `free`, so a
 frame handled between the two reads can only make the grant one short (made up on the
@@ -158,7 +158,7 @@ first row of each set is left out.
 
 ## Review minors fixed (2026-12-20)
 
-Commits d2ac8f7..ca4d870; both boards plain, unset, -10 dBm.
+Commits 3134369..53f59c9; both boards plain, unset, -10 dBm.
 
 - `flrcctl config --rdv 2461`: `ERR rdv 2461 is not on the 2 MHz grid (2402, 2404 .. 2480)`.
 - `config --power 10 ...` on an unset board: the ERR, then "stopped; the board is now
