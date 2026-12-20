@@ -45,6 +45,7 @@
     X(chan_fallback)      \
     X(chan_revert)        \
     X(sw_refused)         \
+    X(rate_refused)       \
     X(chan_interference)  \
     X(chan_survey_better) \
     X(rate_down)          \

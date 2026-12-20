@@ -181,7 +181,8 @@ private:
     uint16_t prev_freq_ = 0;
     uint32_t revert_sync_losses_ = 0;
     uint32_t chan_switch_ = 0, chan_fallback_ = 0, chan_revert_ = 0;
-    uint32_t sw_refused_ = 0;
+    uint32_t sw_refused_ = 0;     // channel switches the slave never confirmed
+    uint32_t rate_refused_ = 0;   // rate switches the slave never confirmed
     // Master: channel switches the slave refused mean its list is narrower than ours.
     // After one, choose only among channels it has followed us to (`confirmed_`), so the
     // policy does not keep proposing refused channels; reset when the peer restarts.

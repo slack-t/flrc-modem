@@ -127,3 +127,18 @@ def test_cli_without_options_prints_config(board, capsys):
     assert main(["--port", "fake", "config"]) == 0
     assert board.sent == ["config"]
     assert "rdv" in capsys.readouterr().out
+
+
+def test_rdv_off_grid_says_so():
+    with pytest.raises(ValueError, match="2 MHz grid"):
+        plan_commands(cur(), {"rdv": 2461})
+    with pytest.raises(ValueError, match="2 MHz grid"):
+        plan_commands(cur(), {"rdv": 2500})
+
+
+def test_cli_err_prints_where_the_board_is(board, capsys):
+    from flrc.flrcctl import main
+    assert main(["--port", "fake", "config", "--power", "10", "--role", "master"]) == 1
+    assert board.sent[-1] == "config"            # read back after the failure
+    out = capsys.readouterr().out
+    assert "ERR" in out and "chanlist" in out and "power" in out

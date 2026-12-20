@@ -108,7 +108,12 @@ def run_config(dev, a):
         r = dev.command(line)
         print(f"> {line}: {r}")
         if not r.startswith("OK"):
-            return 1
+            failed = True
+            break
+    else:
+        failed = False
+    if failed:
+        print("stopped; the board is now at:")
     if cmds:
         try:
             cur = config.parse_config(dev.command("config"))
@@ -118,7 +123,7 @@ def run_config(dev, a):
     width = max(len(k) for k in cur)
     for k, v in cur.items():
         print(f"{k:<{width}}  {v}")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

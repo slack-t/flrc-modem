@@ -153,7 +153,7 @@ void publish_state() {
     C(tx_new) C(tx_retx) C(abandoned) C(link_rejected_len) C(rx_seg) C(rx_dup)
     C(rx_out_of_window) C(sdu_delivered) C(sdu_crc_fail) C(resync) C(peer_restart) C(sync_loss)
     C(bursts_tx) C(ctrl_rx) C(data_rx) C(pkt_unknown) C(peer_lost_pkts)
-    C(chan_switch) C(chan_fallback) C(chan_revert) C(sw_refused) C(chan_interference) C(chan_survey_better)
+    C(chan_switch) C(chan_fallback) C(chan_revert) C(sw_refused) C(rate_refused) C(chan_interference) C(chan_survey_better)
     C(rate_down) C(rate_up) C(rate_up_failed) C(rate_revert) C(rate_fallback)
 #undef C
     char buf[sizeof s_state];

@@ -1073,6 +1073,7 @@ static void test_slave_refuses_forbidden_switch() {
     TEST_ASSERT_TRUE(stayed);
     TEST_ASSERT_TRUE(st.sw_refused >= 1);
     TEST_ASSERT_TRUE(st.sw_refused <= 2);              // the master learns, it does not keep asking
+    TEST_ASSERT_EQUAL_UINT32(0, st.rate_refused);      // channel give-ups are not counted as rate ones
     TEST_ASSERT_EQUAL(0, s.b->chan_switches());
     s.a->set_rate_pin(2);                              // later switches are not blocked
     TEST_ASSERT_TRUE(s.run_until_step(2, s.air.now() + 5000000, &src));

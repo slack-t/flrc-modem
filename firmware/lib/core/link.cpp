@@ -74,7 +74,7 @@ bool Link::master_switch_due(uint16_t frame, int64_t now_us) {
             // The slave keeps not confirming: it refuses (outside its channel list) or
             // does not hear us. Stay here; the policy decides again.
             sw_pending_ = false;
-            sw_refused_++;
+            (sw_kind_ == SwKind::CHANNEL ? sw_refused_ : rate_refused_)++;
             if (sw_kind_ == SwKind::CHANNEL) {
                 scores_.on_interference(sw_to_, now_us);
                 confirmed_ |= (1ULL << chan_bit(freq_)) | (1ULL << chan_bit(scores_.rendezvous()));
@@ -565,6 +565,7 @@ void Link::fill_stats(Stats& s) const {
     s.chan_fallback = chan_fallback_;
     s.chan_revert = chan_revert_;
     s.sw_refused = sw_refused_;
+    s.rate_refused = rate_refused_;
     s.chan_interference = policy_.chan_interference();
     s.chan_survey_better = chan_survey_better_;
     s.rate_down = rate_down_;

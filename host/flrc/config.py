@@ -73,6 +73,8 @@ def plan_commands(cur: dict, want: dict) -> list:
     old_list = chan_set(cur["chanlist"])
     new_rdv = int(want["rdv"]) if "rdv" in want else old_rdv
     new_list = chan_set(str(want["chanlist"])) if "chanlist" in want else old_list
+    if not _on_grid(new_rdv):
+        raise ValueError(f"rdv {new_rdv} is not on the 2 MHz grid ({FIRST}, {FIRST + STEP} .. {LAST})")
     if new_rdv not in new_list:
         raise ValueError(f"rdv {new_rdv} is not in chanlist {chan_spec(new_list)}")
     rdv_cmd, list_cmd = f"rdv {new_rdv}", f"chanlist {chan_spec(new_list)}"
