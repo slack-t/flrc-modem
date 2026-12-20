@@ -1081,10 +1081,36 @@ static void test_slave_refuses_forbidden_switch() {
     TEST_ASSERT_TRUE(in_order_subsequence(s.nb.got, src.sent));
 }
 
+// The slave widens its list without a restart (same session), then the link drops and
+// comes back: the master must not keep the old, narrower set it learned from refusals.
+static void test_master_relearns_after_link_loss() {
+    Sim s(0, 0, 0, -1);
+    s.b->set_allowed(1ULL << 29);                      // slave: 2460 only
+    Source src(47, 500);
+    for (uint16_t f = 2402; f <= 2480; f += 2) s.a->seed_noise(f, kQuietNoiseDbm);
+    TEST_ASSERT_TRUE(s.run_until_step(0, 3000000, &src));
+    s.air.set_interferer(2460, 1, -70, 0.5);
+    s.run(s.air.now() + 20000000, &src, nullptr);      // the master learns "2460 only"
+    TEST_ASSERT_EQUAL_UINT16(2460, s.air.radio(0).freq());
+    s.b->set_allowed(kChanAll);                        // widened, no restart
+    s.air.channel(0).set_loss(1.0);
+    s.air.channel(1).set_loss(1.0);
+    s.run(s.air.now() + 10000000, &src, nullptr);      // long enough for the link to drop
+    TEST_ASSERT_FALSE(s.a->mac().link_up());
+    s.air.channel(0).set_loss(0.0);
+    s.air.channel(1).set_loss(0.0);
+    s.run(s.air.now() + 30000000, &src, nullptr);
+    printf("relearn: on %u/%u\n", s.air.radio(0).freq(), s.air.radio(1).freq());
+    TEST_ASSERT_TRUE(s.a->mac().link_up() && s.b->mac().link_up());
+    TEST_ASSERT_TRUE(s.air.radio(0).freq() != 2460);   // moved off the interference again
+    TEST_ASSERT_EQUAL_UINT16(s.air.radio(0).freq(), s.air.radio(1).freq());
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_link_stays_in_allowed_channels);
     RUN_TEST(test_slave_refuses_forbidden_switch);
+    RUN_TEST(test_master_relearns_after_link_loss);
     RUN_TEST(test_step_mismatch_never_links);
     RUN_TEST(test_margin_loss_curve);
     RUN_TEST(test_interferer_gives_crc_fail_at_true_rssi);

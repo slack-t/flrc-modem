@@ -176,8 +176,13 @@ void Link::v1_probe(int64_t now_us) {
 
 void Link::channel_housekeeping(int64_t now_us) {
     const bool up = mac_.link_up();
-    if (was_up_ && !up)
+    if (was_up_ && !up) {
         sw_pending_ = sw_echoed_ = awaiting_reply_ = want_chan_ = want_rate_ = survey_armed_ = survey_due_ = false;
+        // The peer may have changed its list while we could not hear it (a restart we
+        // never saw, or a new list without one): learn it again.
+        confirmed_ = 0;
+        scores_.set_allowed(allowed_);
+    }
     if (!was_up_ && up && from_rdv_) policy_.on_first_link(now_us);
     if (up) from_rdv_ = false;
     was_up_ = up;
