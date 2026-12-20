@@ -4,12 +4,14 @@
 // Board variant and the mapping from output power (dBm at the antenna port) to the
 // SX1280's own power setting. Pure, host-tested.
 //   STD:   no amplifier, chip -18..+13, output = chip.
-//   PA:    amplifier of about kPaGainDb (an estimate, not measured), output -1..+20,
-//          chip = output - kPaGainDb, never above kPaChipMaxDbm.
+//   PA:    amplifier of kPaGainDb (small-signal, measured on the bench 2026-12-20,
+//          +/-3 dB), output +8..+20, chip = output - kPaGainDb. The top is capped at
+//          kPaOutMaxDbm (the PA saturates near there; more is never legal), so the chip
+//          stays at or below -6 dBm, well under kPaChipMaxDbm.
 //   UNSET: not configured yet: treated like a PA board for safety (chip <= +3).
 enum class Board : uint8_t { UNSET = 0, STD = 1, PA = 2 };
 
-constexpr int kPaGainDb = 17, kPaChipMaxDbm = 3;
+constexpr int kPaGainDb = 26, kPaChipMaxDbm = 3, kPaOutMaxDbm = 20;
 
 void power_range(Board b, int& lo, int& hi);
 int clamp_power(Board b, int out_dbm);

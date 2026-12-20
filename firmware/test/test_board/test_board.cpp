@@ -9,8 +9,8 @@ static void test_ranges() {
     power_range(Board::STD, lo, hi);
     TEST_ASSERT_EQUAL_INT(-18, lo);
     TEST_ASSERT_EQUAL_INT(13, hi);
-    power_range(Board::PA, lo, hi);
-    TEST_ASSERT_EQUAL_INT(-1, lo);
+    power_range(Board::PA, lo, hi);   // measured 26 dB gain; output capped at +20
+    TEST_ASSERT_EQUAL_INT(8, lo);
     TEST_ASSERT_EQUAL_INT(20, hi);
     power_range(Board::UNSET, lo, hi);
     TEST_ASSERT_EQUAL_INT(-18, lo);
@@ -19,8 +19,9 @@ static void test_ranges() {
 
 static void test_chip_mapping() {
     TEST_ASSERT_EQUAL_INT(13, chip_dbm(Board::STD, 13));
-    TEST_ASSERT_EQUAL_INT(3, chip_dbm(Board::PA, 20));
-    TEST_ASSERT_EQUAL_INT(-18, chip_dbm(Board::PA, -1));
+    TEST_ASSERT_EQUAL_INT(-6, chip_dbm(Board::PA, 20));
+    TEST_ASSERT_EQUAL_INT(-18, chip_dbm(Board::PA, 8));
+    TEST_ASSERT_EQUAL_INT(-12, chip_dbm(Board::PA, 14));
     TEST_ASSERT_EQUAL_INT(3, chip_dbm(Board::UNSET, 3));
 }
 
@@ -36,9 +37,10 @@ static void test_never_over_pa_limit() {
 
 static void test_clamp() {
     TEST_ASSERT_EQUAL_INT(13, clamp_power(Board::STD, 20));
-    TEST_ASSERT_EQUAL_INT(-1, clamp_power(Board::PA, -18));
+    TEST_ASSERT_EQUAL_INT(8, clamp_power(Board::PA, -1));
+    TEST_ASSERT_EQUAL_INT(20, clamp_power(Board::PA, 29));
     TEST_ASSERT_EQUAL_INT(3, clamp_power(Board::UNSET, 13));
-    TEST_ASSERT_EQUAL_INT(5, clamp_power(Board::PA, 5));
+    TEST_ASSERT_EQUAL_INT(10, clamp_power(Board::PA, 10));
 }
 
 static void test_parse_board() {

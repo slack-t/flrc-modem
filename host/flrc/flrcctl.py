@@ -14,7 +14,7 @@ def main(argv=None):
     sub.add_parser("hello")
     sub.add_parser("stats")
     for name, help_ in (("role", "master|slave|auto"), ("mode", "coding rate 12|34|11"),
-                        ("power", "output dBm (std -18..13, pa -1..20, unset -18..3)"), ("rdv", "rendezvous MHz"),
+                        ("power", "output dBm (std -18..13, pa 8..20, unset -18..3)"), ("rdv", "rendezvous MHz"),
                         ("rate", "auto|0..3 (rate step; acted on by the master)"),
                         ("range", "link length in km, 0..100 (propagation delay)")):
         sub.add_parser(name, help=help_).add_argument("value")

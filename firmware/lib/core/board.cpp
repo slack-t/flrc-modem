@@ -4,7 +4,10 @@
 void power_range(Board b, int& lo, int& hi) {
     switch (b) {
     case Board::STD: lo = -18; hi = 13; break;
-    case Board::PA: lo = -18 + kPaGainDb; hi = kPaChipMaxDbm + kPaGainDb; break;
+    case Board::PA:
+        lo = -18 + kPaGainDb;
+        hi = kPaChipMaxDbm + kPaGainDb < kPaOutMaxDbm ? kPaChipMaxDbm + kPaGainDb : kPaOutMaxDbm;
+        break;
     default: lo = -18; hi = kPaChipMaxDbm; break;
     }
 }
