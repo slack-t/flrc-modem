@@ -8,10 +8,23 @@ import shlex
 import subprocess
 import sys
 
-PI = os.environ.get("FLRC_PI", "user@pi-host")
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _pi_login():
+    """$FLRC_PI, else the first line of hil/.pi_host (not committed)."""
+    if os.environ.get("FLRC_PI"):
+        return os.environ["FLRC_PI"]
+    try:
+        with open(os.path.join(HERE, ".pi_host")) as f:
+            return f.readline().strip()
+    except OSError:
+        return "user@pi-host"
+
+
+PI = _pi_login()
 PI_PORT = os.environ.get("FLRC_PI_PORT", "/dev/ttyACM0")
 PORT = os.environ.get("FLRC_PORT", "/dev/ttyACM0")
-HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def pi_cmd(args):

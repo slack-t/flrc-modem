@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build, flash the laptop board, deploy to the Pi and flash the Pi board.
 set -euo pipefail
-PI=${FLRC_PI:-user@pi-host}
+# Pi login: $FLRC_PI, else the first line of hil/.pi_host (not committed).
+PI=${FLRC_PI:-$(head -n1 "$(dirname "$0")/.pi_host" 2>/dev/null || echo user@pi-host)}
 PORT=${FLRC_PORT:-/dev/ttyACM0}
 PI_PORT=${FLRC_PI_PORT:-/dev/ttyACM0}
 cd "$(dirname "$0")/.."
