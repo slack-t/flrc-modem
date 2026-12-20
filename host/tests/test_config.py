@@ -86,8 +86,8 @@ class BoardModel:
             if int(arg) not in chan_set(self.s["chanlist"]):
                 return "ERR rdv not in the chanlist"
             self.s["rdv"] = arg
-        elif cmd == "power" and self.s["board"] == "unset" and int(arg) > 3:
-            return "ERR usage: power -18..3"
+        elif cmd == "power" and self.s["board"] == "unset" and int(arg) > -6:
+            return "ERR usage: power -18..-6"
         elif cmd in ("board", "power", "role", "range"):
             self.s[cmd] = arg
         elif cmd == "save":

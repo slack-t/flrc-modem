@@ -39,7 +39,7 @@ python -m flrc.flrcctl config --chanlist 2450 --rdv 2450 --save
   2 MHz grid 2402–2480. The link never transmits outside it.
 - `--board std|pa` and `--power` (output dBm): std −18…13, pa 8…20 (the chip runs
   26 dB lower, the PA gain measured on the bench; the PA board cannot send below
-  about +8 dBm). A board never set to std or pa is held at +3 dBm.
+  about +8 dBm). A board never set to std or pa is held at −6 dBm or less (safe on a PA board).
   Keep the EIRP within your local limit (antenna gain included).
 - Set the same chanlist and rdv on both boards; each board is configured over its own
   USB port. A slave refuses a switch outside its list, so mismatched lists cost speed,

@@ -8,7 +8,7 @@ void power_range(Board b, int& lo, int& hi) {
         lo = -18 + kPaGainDb;
         hi = kPaChipMaxDbm + kPaGainDb < kPaOutMaxDbm ? kPaChipMaxDbm + kPaGainDb : kPaOutMaxDbm;
         break;
-    default: lo = -18; hi = kPaChipMaxDbm; break;
+    default: lo = -18; hi = kUnsetMaxDbm; break;
     }
 }
 
