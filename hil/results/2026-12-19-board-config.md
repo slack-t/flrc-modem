@@ -155,3 +155,20 @@ first row of each set is left out.
 - Consequence: with 26 dB gain, `board pa` power settings read about 9 dB below the real
   output, and the lowest possible output (chip -18) is about +8 dBm. With a 15 dBi Yagi
   that is about 23 dBm EIRP, above the 20 dBm limit, at any setting.
+
+## Review minors fixed (2026-12-20)
+
+Commits d2ac8f7..ca4d870; both boards plain, unset, -10 dBm.
+
+- `flrcctl config --rdv 2461`: `ERR rdv 2461 is not on the 2 MHz grid (2402, 2404 .. 2480)`.
+- `config --power 10 ...` on an unset board: the ERR, then "stopped; the board is now
+  at:" and the board's settings.
+- New counter `rate_refused` (0 on both); `sw_refused` counts channel switches only.
+- Pi board rebooted 3 times, 12 s apart: the master counted 3 failed climbs and was
+  back at step 0 about 20 s after the last reboot (no 60/120/240 s hold-offs).
+- `test_link_hil` (60 s): first run 6/8, the one-way and two-way tests slow (two-way
+  180/151 kbps) with 0 gaps, started right after the reboot test; the one-way test
+  alone then passed, and a second full run passed 8/8 (one-way 598.7 kbps, two-way
+  301/319 kbps, 0 gaps everywhere). The slow first run is not explained.
+- Not checked on hardware: the PA switch pins going low when idle (PA board not
+  connected), and the boot report for an odd saved rdv (needs NVS written by old firmware).
