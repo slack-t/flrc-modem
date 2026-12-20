@@ -17,6 +17,10 @@ struct Settings {
     // the stored value, reported until power or board is set again.
     bool power_clamped = false;
     int8_t power_stored = 0;
+    // Set at load when the stored rendezvous was off the 2 MHz grid (older firmware allowed
+    // odd MHz) and the default was used instead: the stored value, reported until rdv is set.
+    bool rdv_replaced = false;
+    uint16_t rdv_stored = 0;
 };
 
 Settings settings_load();               // defaults if nothing stored

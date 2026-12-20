@@ -215,8 +215,10 @@ void link_task(void*) {
     int64_t last_pub = 0;
     int64_t last_noise = 0;
     for (;;) {
-        if (rtest_poll(s_radio)) s_restart = true;   // raw tests leave the radio in another state
+        // A pending rebuild (new chanlist, rdv, board...) goes first, so a raw test queued
+        // right after it already runs with the new settings.
         if (s_restart.exchange(false)) build_link();
+        if (rtest_poll(s_radio)) build_link();      // raw tests leave the radio in another state
         if (s_power_pending.exchange(false)) s_radio.set_power(chip_dbm(s_set.board, s_set.power_dbm));
         if (s_rate_pending.exchange(false)) s_link->set_rate_pin(s_set.rate);
         if (s_channels_req.exchange(false)) snapshot_channels();
@@ -287,6 +289,7 @@ void cmd_rdv(int argc, char** argv, char* reply, size_t cap) {
         return;
     }
     s_set.rdv_mhz = (uint16_t)f;
+    s_set.rdv_replaced = false;
     s_restart = true;
     snprintf(reply, cap, "OK rdv=%ld", f);
 }
@@ -327,7 +330,9 @@ void cmd_config(int, char**, char* reply, size_t cap) {
                      role_name(s_set.role), s_set.cr, r, s_set.range_km, s_set.rdv_mhz, f,
                      board_name(s_set.board), s_set.power_dbm, chip_dbm(s_set.board, s_set.power_dbm));
     if (s_set.power_clamped && n > 0 && (size_t)n < cap)
-        snprintf(reply + n, cap - n, " power_clamped_from=%d", s_set.power_stored);
+        n += snprintf(reply + n, cap - n, " power_clamped_from=%d", s_set.power_stored);
+    if (s_set.rdv_replaced && n > 0 && (size_t)n < cap)
+        snprintf(reply + n, cap - n, " rdv_replaced_from=%u", s_set.rdv_stored);
 }
 
 void cmd_rate(int argc, char** argv, char* reply, size_t cap) {
@@ -407,6 +412,9 @@ void link_start(const Settings& s, uint16_t session) {
     if (s_set.power_clamped)
         host_sendf(FrameType::LOG, "WARN stored power %d dBm is outside board %s's range: running at %d dBm; "
                    "set `board std|pa`", s_set.power_stored, board_name(s_set.board), s_set.power_dbm);
+    if (s_set.rdv_replaced)
+        host_sendf(FrameType::LOG, "WARN stored rdv %u MHz is off the 2 MHz grid: using %u; set `rdv`",
+                   s_set.rdv_stored, s_set.rdv_mhz);
     host_register_cmd("role", cmd_role);
     host_register_cmd("mode", cmd_mode);
     host_register_cmd("power", cmd_power);

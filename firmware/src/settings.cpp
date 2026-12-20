@@ -28,7 +28,14 @@ Settings settings_load() {
     if (nvs_get_u8(h, "cr", &u8) == ESP_OK && (u8 == 12 || u8 == 34 || u8 == 11)) s.cr = u8;
     if (nvs_get_u8(h, "board", &u8) == ESP_OK && u8 <= 2) s.board = (Board)u8;
     if (nvs_get_i8(h, "power", &i8) == ESP_OK && i8 >= -18 && i8 <= 20) s.power_dbm = i8;
-    if (nvs_get_u16(h, "rdv", &u16) == ESP_OK && chan_bit(u16) >= 0) s.rdv_mhz = u16;
+    if (nvs_get_u16(h, "rdv", &u16) == ESP_OK) {
+        if (chan_bit(u16) >= 0) {
+            s.rdv_mhz = u16;
+        } else {
+            s.rdv_replaced = true;
+            s.rdv_stored = u16;
+        }
+    }
     if (nvs_get_u64(h, "chans", &u64) == ESP_OK && u64 != 0 && !(u64 & ~kChanAll)) s.chan_mask = u64;
     if (nvs_get_i8(h, "rate", &i8) == ESP_OK && i8 >= -1 && i8 <= 3) s.rate = i8;
     if (nvs_get_u8(h, "range", &u8) == ESP_OK && u8 <= 100) s.range_km = u8;
