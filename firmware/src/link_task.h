@@ -8,7 +8,7 @@
 void link_start(const Settings& s, uint16_t session);
 
 struct LinkStatus {
-    bool up = false, master = false;
+    bool up = false, master = false, pa = false;
     uint16_t chan_mhz = 0;
     int8_t rssi = 0;
     // For the display (copies of values the link already holds).

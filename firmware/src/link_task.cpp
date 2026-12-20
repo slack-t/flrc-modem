@@ -161,6 +161,7 @@ void publish_state() {
     LinkStatus ls;
     ls.up = s_link->mac().link_up();
     ls.master = s_link->mac().role() == Role::MASTER;
+    ls.pa = s_set.board == Board::PA;
     ls.chan_mhz = s_link->current_freq();
     ls.rssi = s_link->peer_rssi();
     ls.step = (int8_t)s_link->step();

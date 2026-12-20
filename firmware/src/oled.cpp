@@ -46,6 +46,7 @@ void oled_task(void*) {
         prev_us = st.snap_us;
         m.up = st.up;
         m.master = st.master;
+        m.pa = st.pa;
         m.chan_mhz = st.chan_mhz;
         m.rssi = st.rssi;
         m.step = st.step;

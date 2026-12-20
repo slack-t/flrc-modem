@@ -110,6 +110,25 @@ static void test_kbps_text() {
     TEST_ASSERT_TRUE(text_at(80, 14, "244 KBPS"));
 }
 
+// PA board: "PA" in the gap between the ladder and the kbps text, which drops its space.
+static void test_pa_marker() {
+    ScopeModel m = model();
+    m.pa = true;
+    render(m);
+    TEST_ASSERT_TRUE(text_at(71, 14, "PA"));
+    TEST_ASSERT_TRUE(text_at(86, 14, "975KBPS"));
+    TEST_ASSERT_FALSE(any_lit(67, 70, 13, 20) || any_lit(82, 85, 13, 20));
+    m.up = false;
+    render(m);
+    TEST_ASSERT_TRUE(text_at(71, 14, "PA"));         // shown while searching too
+    TEST_ASSERT_TRUE(text_at(86, 14, "-- KBPS"));
+}
+
+static void test_no_pa_marker() {
+    render(model());
+    TEST_ASSERT_FALSE(any_lit(67, 79, 13, 20));
+}
+
 static void test_margin_needle() {
     ScopeModel m = model();
     m.margin_db = 20;
@@ -226,6 +245,8 @@ int main() {
     RUN_TEST(test_rssi_minus_100_fits);
     RUN_TEST(test_ladder_step2);
     RUN_TEST(test_kbps_text);
+    RUN_TEST(test_pa_marker);
+    RUN_TEST(test_no_pa_marker);
     RUN_TEST(test_margin_needle);
     RUN_TEST(test_margin_clamps);
     RUN_TEST(test_down_shows_dashes);

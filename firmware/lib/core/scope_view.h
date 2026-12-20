@@ -9,6 +9,7 @@ constexpr int8_t kNoiseNone = INT8_MIN;           // channel never measured
 
 struct ScopeModel {
     bool up = false, master = false, blink_on = true;
+    bool pa = false;                               // board set to `pa`: show "PA"
     uint16_t chan_mhz = 0;
     int8_t rssi = 0;
     int step = kSlowestStep;

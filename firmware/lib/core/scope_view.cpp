@@ -71,7 +71,9 @@ void rate_row(const Canvas& c, const ScopeModel& m) {
     c.text(2, 10, s, 2);
     for (int k = 0; k < kStepCount; k++)
         c.rect(30 + 10 * k, 13, 7, 7, m.up && k <= kSlowestStep - m.step);
-    if (m.up) snprintf(s, sizeof s, "%u KBPS", (unsigned)phy_step(m.step).coded_kbps);
+    // A PA board shows "PA" between the ladder and the kbps text, which then drops its space.
+    if (m.pa) c.text(71, 14, "PA");
+    if (m.up) snprintf(s, sizeof s, m.pa ? "%uKBPS" : "%u KBPS", (unsigned)phy_step(m.step).coded_kbps);
     else snprintf(s, sizeof s, "-- KBPS");
     c.text_right(126, 14, s);
 }
