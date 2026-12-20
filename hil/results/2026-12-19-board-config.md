@@ -117,3 +117,41 @@ rate 3, while the master was still climbing. The repeat gave 599.2 kbps.
   speed when their only shared channel is busy, as the spec accepts.
 - Boot power clamp report: built and wired, not triggered on hardware (that needs a
   saved power outside the board's range; nothing was saved).
+
+## PA gain measurement (2026-12-20)
+
+Method: the laptop board sends from one spot with one antenna, first the PA board
+(`board pa`), then the old plain board (`board std`) with the same antenna moved onto it.
+The Pi's plain board stays put at -10 dBm. Both are fixed on 2460 MHz (`chanlist 2460`).
+Each value is the mean of 8 `stats` readings. "Pi hears" is the laptop board's signal;
+"laptop hears" is the Pi's fixed signal, used as a check that the path did not change.
+
+| board | chip dBm | Pi hears | laptop hears | Pi hears - chip |
+|---|---|---|---|---|
+| PA | -18 | -61.5 | -61.2 | (path still settling) |
+| PA | -15 | -50.5 | -54.1 | -35.5 |
+| PA | -12 | -46.5 | -53.4 | -34.5 |
+| plain | -18 | -84.9 | -79.0 | (path still settling) |
+| plain | -15 | -76.0 | -73.2 | -61.0 |
+| plain | -12 | -73.0 | -73.2 | -61.0 |
+| plain | -1 | -63.4 | -73.5 | -62.4 |
+| plain | 2 | -58.8 | -73.2 | -60.8 |
+| plain | 5 | -55.5 | -73.2 | -60.5 |
+
+The path moved by up to 7 dB at the start of each set (people at the bench), so the
+first row of each set is left out.
+
+- **Transmit gain (PA board vs plain, same path): about 26 dB** (-35 vs -61 dBm for the
+  same chip power), not the 17 dB in `kPaGainDb`. This assumes the path was the same
+  in both sets; the swap itself can move it by a few dB, so take it as 26 +/- 3 dB.
+- **Receive gain: about 20 dB** (the laptop hears the Pi at -53.7 with the PA board,
+  -73.3 with the plain one). Its LNA adds that much to RSSI, so a PA board's RSSI and
+  margin read high against a plain board's.
+- Cross-check that does not depend on the path staying the same: (Pi hears - laptop hears)
+  is 6.6 dB higher with the PA board at the same chip power, which matches 26 - 20.
+- This is the small-signal gain (chip -15 and -12 dBm). At the top of the range the PA
+  will saturate, so this does not tell the maximum output at chip +3 dBm; that needs a
+  power meter or a calibrated attenuator.
+- Consequence: with 26 dB gain, `board pa` power settings read about 9 dB below the real
+  output, and the lowest possible output (chip -18) is about +8 dBm. With a 15 dBi Yagi
+  that is about 23 dBm EIRP, above the 20 dBm limit, at any setting.
