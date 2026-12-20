@@ -9,6 +9,8 @@ with checksums and flow control.
 **Status:** it works on the bench and is usable for trials. It has not had field, range or
 long unattended tests yet.
 
+**New here?** Start with the [user manual](docs/USER_MANUAL.md).
+
 ## What it does
 
 - The link runs on FLRC with ARQ and automatic master/slave roles. It never acknowledges data
