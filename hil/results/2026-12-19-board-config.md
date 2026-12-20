@@ -45,11 +45,45 @@ The first one-way run in the suite gave 547 kbps: it started right after the con
 had restarted the link, while it was still climbing from the slowest step (as "run 1"
 in the earlier results). The repeat gave 599.2 kbps. No slowdown of the data path.
 
-## PA board
+## PA board (2026-12-20)
 
-Not yet checked on hardware: RXEN (GPIO 21) / TXEN (GPIO 10) switching and the power
-mapping need the user's PA board. The amplifier gain of 17 dB is an estimate from
-LilyGO's figures (3 dBm in ≈ 20 dBm out), not measured.
+A new T3S3 SX1280-PA board on the laptop (slave), flashed fresh (NVS empty: board
+`unset`, power -18); the Pi keeps its plain board (master, -10 dBm). Both on 2460, about
+1 m apart on the bench. RSSI is what the Pi hears from the PA board:
+
+| laptop setting | chip dBm | Pi hears | note |
+|---|---|---|---|
+| unset, power -18 | -18 | -51 | link up straight after flashing |
+| unset, power -1 | -1 | -35 | +16 dB for +17 dB at the chip |
+| unset, power 3 | 3 | -34 | Pi receiver close to its top at this range |
+| pa, power -1 | -18 | -52 | `OK board=pa power=-1 chip=-18` (clamped up from -18) |
+| pa, power 5 | -12 | -44 | |
+| pa, power 10 | -7 | -41 | |
+| std, power -1 | -1 | -36 | laptop link DOWN: switch pins released, no receive path |
+
+- `board pa` replies and clamps as planned; `power 20` gives `chip=3`, `power -2` gives
+  `ERR usage: power -1..20 (board pa)`.
+- The switch pins work: with them driven, the board sends and receives; released
+  (`std`), it still sends, but cannot receive.
+- The 17 dB gain is still not measured. That needs a plain board at the same spot,
+  and the Pi receiver tops out near -35 dBm on the bench.
+- Two runs had about 6 s at chip +3 dBm (≈ +20 dBm out, plus the antenna's gain):
+  `unset` with power 3, and a moment of `power 20` while checking the reply.
+- Display: `PA` between the rate ladder and the kbps text when the board is set to `pa`.
+
+Goodput with the PA board sending (one way, 500-byte SDUs, 60 s): 600.1 and 599.7 kbps,
+no gaps. Two-way 246/323 kbps (passed).
+
+**Lost SDU, not caused by the PA board.** Runs started right after a `board` command
+(a link restart) ran at 450, 179 and 180 kbps, and two of them lost exactly one SDU.
+`ingress_overrun` on the sending board went 0 → 1: the PC sent an SDU without a free
+buffer. Cause: `grant_credits` (host_tx, priority 8) computes
+`free_ingress() - s_granted`, and host_rx (priority 12, same core) can take a buffer and
+decrement `s_granted` between the two reads, granting one credit too many. It only shows
+once the ingress pool fills, here because the link was slow. The link was slow because
+the master (the Pi) kept the hold-off from three failed step-up trials while the
+laptop's link restarted, so it stayed at step 3 (244 kbps) with 44 dB of margin.
+The race dates from the credit transport (180eb83); not fixed yet.
 
 ## After the review fixes
 
