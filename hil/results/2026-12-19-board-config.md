@@ -50,3 +50,18 @@ in the earlier results). The repeat gave 599.2 kbps. No slowdown of the data pat
 Not yet checked on hardware: RXEN (GPIO 21) / TXEN (GPIO 10) switching and the power
 mapping need the user's PA board. The amplifier gain of 17 dB is an estimate from
 LilyGO's figures (3 dBm in ≈ 20 dBm out), not measured.
+
+## After the review fixes
+
+- Command lines up to 255 characters: a valid 129-character chanlist
+  (13 two-channel runs, with 2458-2460) was refused as malformed before (cut at 127),
+  now `OK`; a 300-character line gets `ERR line too long`.
+- Master learns refused channels: mismatch test (laptop `all`, Pi `2460`) 3/3 runs
+  pass, `sw_refused` 1–2 per run (before: about one per second in the simulator).
+  Goodput in these runs 370, 506, 462, 189 kbps: 2460 had loss bursts then (the
+  interference counter rose) and the restricted slave leaves no channel to move to,
+  so the master held at step 1. A fresh run in quiet conditions: step 0, no loss,
+  598.8 kbps, 1 refusal; both boards fixed on 2460: 598.6 kbps. Mismatched lists cost
+  speed when their only shared channel is busy, as the spec accepts.
+- Boot power clamp report: built and wired, not triggered on hardware (that needs a
+  saved power outside the board's range; nothing was saved).
