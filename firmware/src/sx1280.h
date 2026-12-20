@@ -25,7 +25,8 @@ public:
     // New TX power on the running radio (standby, SetTxParams, back to RX); kept by recover().
     void set_power(int8_t dbm);
     // PA board's RF switch: RXEN (GPIO 21) high while receiving, TXEN (GPIO 10) high while
-    // sending. Off: both pins are left alone (plain board). Call before configure().
+    // sending, both low otherwise. Off: the pins are released (plain board). Call before
+    // configure().
     void set_pa(bool on);
     void inject_chip_reset() { hw_reset(); }
     // Test hook (`rtest rssi_offset`): subtracted from every RSSI the board measures,
@@ -35,6 +36,8 @@ public:
 
 private:
     static void IRAM_ATTR dio1_isr(void* arg);
+    void standby();       // STDBY_RC, RF switch pins low
+    void switch_off();    // RF switch pins low (PA board only)
     bool wait_busy(uint32_t timeout_us);
     void xfer(size_t n, bool want_rx);
     void cmd(uint8_t op, const uint8_t* p, size_t n);

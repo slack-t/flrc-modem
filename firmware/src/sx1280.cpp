@@ -162,6 +162,7 @@ uint8_t Sx1280::status() {
 }
 
 void Sx1280::hw_reset() {
+    switch_off();
     gpio_set_level((gpio_num_t)PIN_RST, 0);
     vTaskDelay(pdMS_TO_TICKS(2));
     gpio_set_level((gpio_num_t)PIN_RST, 1);
@@ -189,7 +190,7 @@ bool Sx1280::configure(const RadioConfig& c) {
 
 bool Sx1280::apply_config() {
     hw_reset();
-    cmd1(OP_SET_STANDBY, 0x00);       // STDBY_RC
+    standby();       // STDBY_RC
     cmd1(OP_SET_REGULATOR, 0x01);     // DC-DC
     cmd1(OP_SET_PKT_TYPE, 0x03);      // FLRC
     set_freq(cfg_.freq_mhz);
@@ -218,7 +219,7 @@ bool Sx1280::apply_config() {
 
 void Sx1280::set_step(int step) {
     step_ = step < 0 || step >= kStepCount ? kSlowestStep : step;
-    cmd1(OP_SET_STANDBY, 0x00);
+    standby();
     const uint8_t mp[3] = {phy_step(step_).mod_param1, cr_code(cfg_.cr), 0x20 /* BT 0.5 */};
     cmd(OP_SET_MOD_PARAMS, mp, 3);
     start_rx();
@@ -235,7 +236,7 @@ void Sx1280::recover() {
 
 void Sx1280::set_power(int8_t dbm) {
     cfg_.power_dbm = dbm;
-    cmd1(OP_SET_STANDBY, 0x00);
+    standby();
     const uint8_t tp[2] = {(uint8_t)(dbm + 18), 0x00 /* 2 us ramp */};
     cmd(OP_SET_TX_PARAMS, tp, 2);
     start_rx();
@@ -245,8 +246,20 @@ void Sx1280::set_freq(uint16_t mhz) {
     cfg_.freq_mhz = mhz;
     const uint32_t f = (uint32_t)((uint64_t)mhz * 1000000ULL * 262144ULL / 52000000ULL);
     const uint8_t fp[3] = {(uint8_t)(f >> 16), (uint8_t)(f >> 8), (uint8_t)f};
-    cmd1(OP_SET_STANDBY, 0x00);
+    standby();
     cmd(OP_SET_RF_FREQ, fp, 3);
+}
+
+// STDBY_RC; on a PA board both switch pins go low, as the board expects when idle.
+void Sx1280::standby() {
+    cmd1(OP_SET_STANDBY, 0x00);
+    switch_off();
+}
+
+void Sx1280::switch_off() {
+    if (!pa_) return;
+    gpio_set_level((gpio_num_t)PIN_RXEN, 0);
+    gpio_set_level((gpio_num_t)PIN_TXEN, 0);
 }
 
 void Sx1280::set_pa(bool on) {
@@ -263,8 +276,7 @@ void Sx1280::set_pa(bool on) {
     out.pin_bit_mask = (1ULL << PIN_RXEN) | (1ULL << PIN_TXEN);
     out.mode = GPIO_MODE_OUTPUT;
     gpio_config(&out);
-    gpio_set_level((gpio_num_t)PIN_TXEN, 0);
-    gpio_set_level((gpio_num_t)PIN_RXEN, 1);
+    switch_off();                                   // start_rx/tx_burst raise the right one
 }
 
 void Sx1280::start_rx() {
@@ -283,7 +295,7 @@ void Sx1280::start_rx() {
 
 size_t Sx1280::tx_burst(const uint8_t* const* pkts, const uint8_t* lens, size_t n) {
     if (n == 0) return 0;
-    cmd1(OP_SET_STANDBY, 0x00);  // leave continuous RX
+    standby();  // leave continuous RX
     if (pa_) {
         gpio_set_level((gpio_num_t)PIN_RXEN, 0);
         gpio_set_level((gpio_num_t)PIN_TXEN, 1);
