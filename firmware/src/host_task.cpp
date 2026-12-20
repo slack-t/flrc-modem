@@ -27,7 +27,7 @@ const char* s_role = "auto";
 uint16_t s_session;
 StatsExtraFn s_stats_extra;
 
-struct CmdLine { char text[128]; };
+struct CmdLine { char text[256]; bool too_long; };   // a whole chanlist fits
 struct CmdEntry { const char* name; CmdFn fn; };
 CmdEntry s_cmds[24];
 size_t s_ncmds;
@@ -64,7 +64,8 @@ void rx_task(void*) {
                 xQueueSend(g_ingress, &s, portMAX_DELAY);  // depth == pool size: never blocks
             } else if (dec.type() == FrameType::CMD) {
                 CmdLine c;
-                size_t l = dec.len() < sizeof c.text - 1 ? dec.len() : sizeof c.text - 1;
+                c.too_long = dec.len() > sizeof c.text - 1;   // refused, never parsed cut short
+                size_t l = c.too_long ? 0 : dec.len();
                 memcpy(c.text, dec.payload(), l);
                 c.text[l] = 0;
                 if (xQueueSend(s_cmd_q, &c, 0) != pdTRUE) g_stats.cmd_overrun++;
@@ -98,9 +99,14 @@ void send_stats() {
 
 void cmd_task(void*) {
     CmdLine c;
-    static char reply[256];
+    static char reply[512];
     for (;;) {
         xQueueReceive(s_cmd_q, &c, portMAX_DELAY);
+        if (c.too_long) {
+            static const char kLong[] = "ERR line too long";
+            host_send(FrameType::RESP, (const uint8_t*)kLong, sizeof kLong - 1);
+            continue;
+        }
         char* argv[8];
         int argc = 0;
         for (char* tok = strtok(c.text, " \t\r\n"); tok && argc < 8; tok = strtok(nullptr, " \t\r\n"))

@@ -75,7 +75,11 @@ bool Link::master_switch_due(uint16_t frame, int64_t now_us) {
             // does not hear us. Stay here; the policy decides again.
             sw_pending_ = false;
             sw_refused_++;
-            if (sw_kind_ == SwKind::CHANNEL) scores_.on_interference(sw_to_, now_us);
+            if (sw_kind_ == SwKind::CHANNEL) {
+                scores_.on_interference(sw_to_, now_us);
+                confirmed_ |= (1ULL << chan_bit(freq_)) | (1ULL << chan_bit(scores_.rendezvous()));
+                scores_.set_allowed(allowed_ & confirmed_);
+            }
             return false;
         }
         sw_at_ = (uint16_t)(frame + kAnnounceFrames);   // not confirmed yet: postpone
@@ -83,6 +87,7 @@ bool Link::master_switch_due(uint16_t frame, int64_t now_us) {
     }
     hold_arq(now_us);
     if (sw_kind_ == SwKind::CHANNEL) {
+        confirmed_ |= 1ULL << chan_bit(sw_to_);          // the slave followed: it allows this one
         tune(sw_to_, now_us);                           // this burst goes out on the new channel
         chan_switch_++;
         if (!sw_interf_) chan_survey_better_++;
@@ -329,6 +334,8 @@ void Link::handle_control(const Control& c, const RxPacket& p) {
         // Complete records from it are delivered or counted; everything towards it
         // that it had not acknowledged is sent again from seq 0.
         peer_restart_++;
+        confirmed_ = 0;                                 // its channel list may have changed
+        scores_.set_allowed(allowed_);
         sdu_drop_restart_ += rx_.restart();
         sdu_drop_restart_ += tx_.rebase(0);
     }

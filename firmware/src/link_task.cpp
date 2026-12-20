@@ -269,6 +269,7 @@ void cmd_power(int argc, char** argv, char* reply, size_t cap) {
         return;
     }
     s_set.power_dbm = (int8_t)p;
+    s_set.power_clamped = false;
     s_power_pending = true;                    // applied in place: no link rebuild
     snprintf(reply, cap, "OK power=%d chip=%d", (int)p, chip_dbm(s_set.board, (int)p));
 }
@@ -311,6 +312,7 @@ void cmd_board(int argc, char** argv, char* reply, size_t cap) {
     if (argc != 2 || !parse_board(argv[1], b)) { snprintf(reply, cap, "ERR usage: board std|pa"); return; }
     s_set.board = b;
     s_set.power_dbm = (int8_t)clamp_power(b, s_set.power_dbm);
+    s_set.power_clamped = false;
     s_restart = true;                          // PA switch pins and power on the rebuilt link
     snprintf(reply, cap, "OK board=%s power=%d chip=%d", board_name(b), s_set.power_dbm,
              chip_dbm(b, s_set.power_dbm));
@@ -320,9 +322,11 @@ void cmd_config(int, char**, char* reply, size_t cap) {
     char f[200], r[8];
     chanlist_format(s_set.chan_mask, f, sizeof f);
     snprintf(r, sizeof r, s_set.rate < 0 ? "auto" : "%d", s_set.rate);
-    snprintf(reply, cap, "OK role=%s cr=%u rate=%s range=%u rdv=%u chanlist=%s board=%s power=%d chip=%d",
-             role_name(s_set.role), s_set.cr, r, s_set.range_km, s_set.rdv_mhz, f, board_name(s_set.board),
-             s_set.power_dbm, chip_dbm(s_set.board, s_set.power_dbm));
+    int n = snprintf(reply, cap, "OK role=%s cr=%u rate=%s range=%u rdv=%u chanlist=%s board=%s power=%d chip=%d",
+                     role_name(s_set.role), s_set.cr, r, s_set.range_km, s_set.rdv_mhz, f,
+                     board_name(s_set.board), s_set.power_dbm, chip_dbm(s_set.board, s_set.power_dbm));
+    if (s_set.power_clamped && n > 0 && (size_t)n < cap)
+        snprintf(reply + n, cap - n, " power_clamped_from=%d", s_set.power_stored);
 }
 
 void cmd_rate(int argc, char** argv, char* reply, size_t cap) {
@@ -399,6 +403,9 @@ void link_start(const Settings& s, uint16_t session) {
     memset(s_noise, (uint8_t)kNoiseNone, sizeof s_noise);
     strcpy(s_state, "link=INIT");
     host_set_stats_extra(stats_extra);
+    if (s_set.power_clamped)
+        host_sendf(FrameType::LOG, "WARN stored power %d dBm is outside board %s's range: running at %d dBm; "
+                   "set `board std|pa`", s_set.power_stored, board_name(s_set.board), s_set.power_dbm);
     host_register_cmd("role", cmd_role);
     host_register_cmd("mode", cmd_mode);
     host_register_cmd("power", cmd_power);

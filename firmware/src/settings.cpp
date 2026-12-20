@@ -34,7 +34,12 @@ Settings settings_load() {
     if (nvs_get_u8(h, "range", &u8) == ESP_OK && u8 <= 100) s.range_km = u8;
     nvs_close(h);
     s.chan_mask |= 1ULL << chan_bit(s.rdv_mhz);   // the rendezvous is always allowed
-    s.power_dbm = (int8_t)clamp_power(s.board, s.power_dbm);
+    const int8_t clamped = (int8_t)clamp_power(s.board, s.power_dbm);
+    if (clamped != s.power_dbm) {
+        s.power_clamped = true;
+        s.power_stored = s.power_dbm;
+        s.power_dbm = clamped;
+    }
     return s;
 }
 

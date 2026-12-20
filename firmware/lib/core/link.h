@@ -45,7 +45,7 @@ public:
     void set_delay(Delay d, void* ctx) { delay_ = d; delay_ctx_ = ctx; }
     // Channels this board may use (bit i = 2402 + 2i MHz). The master only picks these;
     // the slave refuses a switch elsewhere. Call right after construction.
-    void set_allowed(uint64_t mask) { scores_.set_allowed(mask); }
+    void set_allowed(uint64_t mask) { allowed_ = mask; scores_.set_allowed(mask); }
     // Master: an unechoed switch is given up after this many postponements.
     static constexpr int kSwGiveUp = 8;
     void set_survey_enabled(bool on) { survey_on_ = on; }   // test hook
@@ -182,6 +182,10 @@ private:
     uint32_t revert_sync_losses_ = 0;
     uint32_t chan_switch_ = 0, chan_fallback_ = 0, chan_revert_ = 0;
     uint32_t sw_refused_ = 0;
+    // Master: channel switches the slave refused mean its list is narrower than ours.
+    // After one, choose only among channels it has followed us to (`confirmed_`), so the
+    // policy does not keep proposing refused channels; reset when the peer restarts.
+    uint64_t allowed_ = kChanAll, confirmed_ = 0;
     int sw_postponed_ = 0;           // master: postponements of the pending switch
     uint32_t sdu_drop_restart_ = 0;
     uint32_t peer_restart_ = 0, ctrl_rx_ = 0, data_rx_ = 0, pkt_unknown_ = 0, pkt_crc_fail_ = 0, peer_lost_ = 0;

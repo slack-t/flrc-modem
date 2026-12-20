@@ -13,6 +13,10 @@ struct Settings {
     uint8_t range_km = 0;      // link length for the propagation delay, 0..100
     uint64_t chan_mask = kChanAll;   // allowed channels; always holds rdv_mhz
     Board board = Board::UNSET;
+    // Set at load when the stored power was outside the board's range and was clamped:
+    // the stored value, reported until power or board is set again.
+    bool power_clamped = false;
+    int8_t power_stored = 0;
 };
 
 Settings settings_load();               // defaults if nothing stored
