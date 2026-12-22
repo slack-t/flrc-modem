@@ -204,11 +204,13 @@ set to now.
 
 On **each** computer:
 
-1. Copy the interface into Reticulum's folder:
+1. Copy the interface and its helper folder into Reticulum's interfaces folder (run this
+   in the `flrc-modem` folder):
 
    ```bash
    mkdir -p ~/.reticulum/interfaces
    cp host/rns/FLRCModemInterface.py ~/.reticulum/interfaces/
+   cp -r host/flrc ~/.reticulum/interfaces/
    ```
 
 2. Add this to `~/.reticulum/config`, under `[interfaces]`:
@@ -220,15 +222,13 @@ On **each** computer:
        port = /dev/ttyACM0
    ```
 
-3. Start Reticulum with `PYTHONPATH` set (see section 3):
+3. Restart whatever runs Reticulum on that computer: `rnsd`, or an app with Reticulum
+   built in that uses `~/.reticulum`, such as MeshChatX, Sideband or NomadNet.
 
-   ```bash
-   PYTHONPATH=/path/to/flrc-modem/host rnsd
-   ```
+4. Check it: `rnstatus` lists `FLRC Modem` as **Up**. In MeshChatX the interface shows
+   up in its interface list.
 
-   Use the same `PYTHONPATH` for `rnstatus`, `rncp` and other Reticulum tools.
-
-4. Check it: `rnstatus` lists `FLRC Modem` as **Up**.
+After updating flrc-modem, copy both again and restart.
 
 Things to know:
 
@@ -236,8 +236,8 @@ Things to know:
   Pi. Reticulum does some calculation first. This is normal.
 - **Unplugging is fine.** The interface goes offline and reconnects by itself every
   2 seconds.
-- **Don't open the port with another program while `rnsd` runs.** Only one program can use
-  the board at a time. Stop `rnsd` before running `flrcctl`.
+- **Don't open the port with another program while Reticulum runs.** Only one program can
+  use the board at a time. Stop `rnsd` (or the app) before running `flrcctl`.
 - File transfers with `rncp` run at roughly 40–55 kB/s.
 
 ## 7. Reading the display
@@ -314,7 +314,8 @@ the board.
 | Speed changes now and then | Normal: the link tries a faster step every so often and steps back if it doesn't hold. |
 | Link drops when the other side restarts | Normal: it comes back within a few seconds. Data not yet acknowledged is sent again. |
 | `config` shows `power_clamped_from=` or `rdv_replaced_from=` | A saved value wasn't valid for this firmware or board, so a safe value is used. Set it again and `--save`. |
-| Reticulum doesn't see the other side | Wait 2 minutes for the first announce. Check `rnstatus` on both sides. Make sure `PYTHONPATH` is set for `rnsd`. |
+| Reticulum doesn't see the other side | Wait 2 minutes for the first announce. Check `rnstatus` on both sides. |
+| Reticulum log says `FLRCModemInterface needs the flrc package` | Copy `host/flrc` into `~/.reticulum/interfaces/` (section 6). |
 
 To start over with a board: set everything again with `config ... --save`, then
 `flrcctl reboot`.

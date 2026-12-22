@@ -1,7 +1,7 @@
 # Reticulum external interface for the FLRC modem (RNS 1.6.2).
 #
-# Install: copy this file to ~/.reticulum/interfaces/ (or <configdir>/interfaces/),
-# make the `flrc` package importable (PYTHONPATH=<repo>/host), and add:
+# Install: copy this file and the host/flrc folder to ~/.reticulum/interfaces/
+# (or <configdir>/interfaces/), then add:
 #
 #   [[FLRC Modem]]
 #     type = FLRCModemInterface
@@ -16,9 +16,18 @@ import time
 
 try:
     from flrc.device import Device, DeviceError
-except ImportError as e:  # pragma: no cover - depends on the user's setup
-    raise ImportError("FLRCModemInterface needs the flrc package: set PYTHONPATH to the "
-                      "flrc-modem host/ directory") from e
+except ImportError:
+    # Packaged apps (MeshChatX, Sideband) ignore PYTHONPATH: look for a copy of the
+    # `flrc` folder next to this file, in Reticulum's interfaces directory.
+    import sys
+    if RNS.Reticulum.interfacepath and RNS.Reticulum.interfacepath not in sys.path:
+        sys.path.insert(0, RNS.Reticulum.interfacepath)
+    try:
+        from flrc.device import Device, DeviceError
+    except ImportError as e:  # pragma: no cover - depends on the user's setup
+        raise ImportError("FLRCModemInterface needs the flrc package: copy the flrc-modem "
+                          "host/flrc folder next to this file, or set PYTHONPATH to the "
+                          "flrc-modem host/ directory") from e
 
 
 class FLRCModemInterface(Interface):

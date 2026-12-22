@@ -49,7 +49,10 @@ Opening the port does not reset the board (the device class drops RTS before DTR
 
 ## Reticulum
 
-1. Copy `host/rns/FLRCModemInterface.py` to `~/.reticulum/interfaces/`.
+1. Copy `host/rns/FLRCModemInterface.py` and the `host/flrc` folder to
+   `~/.reticulum/interfaces/`. The interface finds `flrc` there, so no `PYTHONPATH` is
+   needed; this also works in apps with Reticulum built in (MeshChatX, Sideband).
+   A `flrc` package on `PYTHONPATH` is used first if there is one.
 2. Add to `~/.reticulum/config`:
 
    ```
@@ -60,10 +63,7 @@ Opening the port does not reset the board (the device class drops RTS before DTR
        port = /dev/ttyACM0
    ```
 
-3. Start `rnsd` with the `flrc` package importable, e.g.
-   `PYTHONPATH=/path/to/flrc-modem/host rnsd`. Set the same `PYTHONPATH` for `rncp`,
-   `rnstatus` etc.: if they cannot reach a running `rnsd` they load the config
-   themselves and need the package too.
+3. Restart `rnsd` (or the app).
 4. A freshly started program's first announce can take a minute or two on a slow host
    such as a Raspberry Pi: Reticulum computes a proof-of-work stamp for it first.
 

@@ -195,3 +195,30 @@ def test_bitrate_follows_rate_kbps(fake, monkeypatch):
         assert wait_for(lambda: iface.bitrate == 624000), iface.bitrate
     finally:
         iface.detach()
+
+
+def test_interface_loads_flrc_from_its_interfaces_dir(tmp_path):
+    """Packaged Reticulum apps (MeshChatX, Sideband) ignore PYTHONPATH: copying the
+    `flrc` folder next to the interface file in <configdir>/interfaces must be enough."""
+    import shutil
+    import subprocess
+    import sys
+    pytest.importorskip("RNS")
+    host = pathlib.Path(__file__).resolve().parents[1]
+    ifdir = tmp_path / "interfaces"
+    ifdir.mkdir()
+    shutil.copy(host / "rns" / "FLRCModemInterface.py", ifdir)
+    shutil.copytree(host / "flrc", ifdir / "flrc", ignore=shutil.ignore_patterns("__pycache__"))
+    code = (
+        "import sys, RNS\n"
+        "from RNS.Interfaces.Interface import Interface\n"
+        f"RNS.Reticulum.interfacepath = {str(ifdir)!r}\n"
+        f"src = open({str(ifdir / 'FLRCModemInterface.py')!r}).read()\n"
+        "g = {'Interface': Interface, 'RNS': RNS, '__name__': 'FLRCModemInterface'}\n"
+        "exec(compile(src, 'FLRCModemInterface.py', 'exec'), g)\n"
+        "assert g['interface_class'].__name__ == 'FLRCModemInterface'\n"
+        "import flrc; assert flrc.__file__.startswith(RNS.Reticulum.interfacepath), flrc.__file__\n"
+    )
+    r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True,
+                       text=True, env={"PATH": "/usr/bin:/bin"})
+    assert r.returncode == 0, r.stderr
